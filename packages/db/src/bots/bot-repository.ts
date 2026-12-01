@@ -14,6 +14,7 @@ import {
   InstructionVersionSchema,
   initialBotMemory,
   resolveBotAvatarSet,
+  storedLimitList,
 } from "@rakazo/contracts";
 import { displayName, phoneCallSettings, ringingCall } from "@rakazo/core";
 import type { ComputerMode } from "../computers/computers.js";
@@ -105,6 +106,9 @@ function mapBot(
     fleetManagement?: boolean;
     replyMode?: string;
     disabledBuiltinTools?: string[];
+    enabledBuiltinTools?: unknown;
+    messageBotRecipients?: unknown;
+    chatHistoryRetentionDays?: number | null;
     webhookSecretId?: string | null;
     spawnKey?: string | null;
   },
@@ -154,6 +158,9 @@ function mapBot(
     replyMode: bot.replyMode === "messages" ? "messages" : "chat",
     // Stored lists may name a tool that no longer exists; settings resend what they read.
     disabledBuiltinTools: [...disabledBuiltinToolSet(bot.disabledBuiltinTools)],
+    enabledBuiltinTools: storedLimitList(bot.enabledBuiltinTools),
+    messageBotRecipients: storedLimitList(bot.messageBotRecipients),
+    chatHistoryRetentionDays: bot.chatHistoryRetentionDays ?? null,
     webhookConfigured: Boolean(bot.webhookSecretId),
     spawnKey: bot.spawnKey ?? null,
     incomingCall,

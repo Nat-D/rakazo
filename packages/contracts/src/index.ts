@@ -25,6 +25,7 @@ export * from "./bots/agent-secret-name.js";
 export * from "./bots/bot.js";
 export * from "./bots/bot-avatar.js";
 export * from "./bots/bot-email.js";
+export * from "./bots/bot-limits.js";
 export * from "./bots/bot-memory.js";
 export * from "./bots/bot-secrets.js";
 export * from "./bots/bot-settings-layout.js";

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { agentConnectionTools } from "../../tools/builtin.tool-definition.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
+  filterToolsToAllowList,
   selectBuiltinToolsForRun,
   unavailableBuiltinToolReasons,
 } from "./run-tool-selection.js";
@@ -147,5 +148,54 @@ describe("selectBuiltinToolsForRun", () => {
     expect(shellFor(true, true)).toContain("call computer_observe to open it");
     expect(shellFor(false, true)).toContain("call browser_snapshot,");
     expect(shellFor(false, false)).not.toContain("open a display");
+  });
+});
+
+describe("filterToolsToAllowList", () => {
+  const offered = () =>
+    selectBuiltinToolsForRun({
+      graphicalToolsAllowed: true,
+      pageBrowserAllowed: true,
+      groupId: null,
+      trigger: "webhook",
+      semanticMemoryEnabled: false,
+      messagingChannelRun: false,
+      hasTeammates: true,
+    });
+
+  it("offers exactly the listed tool, though many more are available", () => {
+    const tools = offered();
+    expect(tools.length).toBeGreaterThan(5);
+    expect(tools.map((tool) => tool.name)).toContain("message_bot");
+    expect(filterToolsToAllowList(tools, ["message_bot"]).map((tool) => tool.name)).toEqual([
+      "message_bot",
+    ]);
+  });
+
+  it("keeps a tool added to the registry later off until it is listed", () => {
+    const later = { name: "brand_new_tool_added_upstream" };
+    const tools = [...offered(), later];
+    expect(filterToolsToAllowList(tools, ["message_bot"]).map((tool) => tool.name)).toEqual([
+      "message_bot",
+    ]);
+    expect(filterToolsToAllowList(tools, ["message_bot", later.name])).toContain(later);
+  });
+
+  it("filters connector and other families by name too", () => {
+    const connector = [{ name: "gmail_send" }, { name: "message_bot" }];
+    expect(filterToolsToAllowList(connector, ["message_bot"])).toEqual([{ name: "message_bot" }]);
+  });
+
+  it("keeps every tool when no list is stored", () => {
+    const tools = offered();
+    expect(filterToolsToAllowList(tools, null)).toEqual(tools);
+    expect(filterToolsToAllowList(tools, undefined)).toEqual(tools);
+  });
+
+  it("offers nothing for an empty list or a damaged value", () => {
+    const tools = offered();
+    expect(filterToolsToAllowList(tools, [])).toEqual([]);
+    expect(filterToolsToAllowList(tools, "message_bot")).toEqual([]);
+    expect(filterToolsToAllowList(tools, [1, "message_bot"])).toEqual([]);
   });
 });

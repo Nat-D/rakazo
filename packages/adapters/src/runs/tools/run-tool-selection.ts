@@ -2,6 +2,7 @@ import {
   disabledBuiltinToolSet,
   FLEET_TOOL_NAMES,
   FLEET_WRITE_TOOL_NAMES,
+  storedLimitList,
 } from "@rakazo/contracts";
 import {
   approvalCardExpires,
@@ -31,6 +32,19 @@ import {
   routineRunToolUnavailableReason,
 } from "./run-tool-selection.prompt.js";
 import { USER_COMPUTER_SCREEN_TOOLS, USER_COMPUTER_TOOLS } from "./run-tools-user-computer.js";
+
+/**
+ * The tools a bot with an allow-list (`enabledBuiltinTools`) is offered: those whose name is on
+ * it, from any family (built-in, connector, skill, fleet). A tool added later is off until it is
+ * listed. Nothing stored keeps every tool; a stored value that is not a list of names offers none.
+ */
+export function filterToolsToAllowList<T extends { name: string }>(
+  tools: readonly T[],
+  stored: unknown,
+): T[] {
+  const allowed = storedLimitList(stored);
+  return allowed ? tools.filter((tool) => allowed.includes(tool.name)) : [...tools];
+}
 
 export const READ_ONLY_AGENT_TOOLS = new Set([
   "computer_observe",

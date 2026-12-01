@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { inboundOnly, isInboundDelivery } from "./inbound-ingress.js";
 import { INBOUND_DELIVERY_ROUTES, SESSIONLESS_ROUTES } from "./sessionless-routes.js";
 
@@ -73,5 +73,60 @@ describe("inboundOnly", () => {
       {},
     );
     expect(await response.text()).toBe("app");
+  });
+});
+
+describe("inboundOnly ceiling", () => {
+  const post = (path = "/api/v1/bots/bot_1/webhook") =>
+    new Request(`http://localhost${path}`, { method: "POST", body: "{}" });
+  const ok = () => new Response("ok");
+
+  it("answers 429 with Retry-After past the ceiling, before the app runs", async () => {
+    const app = vi.fn((_request: Request, _env: unknown) => new Response("ok"));
+    const handler = inboundOnly(app, { ceilingPerMinute: 3 });
+    for (let i = 0; i < 3; i++) expect((await handler(post(), {})).status).toBe(200);
+    const refused = await handler(post(), {});
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(app).toHaveBeenCalledTimes(3);
+  });
+
+  it("starts a new window after a minute", async () => {
+    let clock = 1_000;
+    const handler = inboundOnly(ok, { ceilingPerMinute: 2, now: () => clock });
+    await handler(post(), {});
+    await handler(post(), {});
+    expect((await handler(post(), {})).status).toBe(429);
+    clock += 60_001;
+    expect((await handler(post(), {})).status).toBe(200);
+  });
+
+  it("is shared by every inbound route", async () => {
+    const handler = inboundOnly(ok, { ceilingPerMinute: 2 });
+    await handler(post("/api/v1/bots/a/webhook"), {});
+    await handler(post("/api/v1/bots/b/webhook"), {});
+    expect((await handler(post("/api/v1/email/inbound"), {})).status).toBe(429);
+  });
+
+  it("does not count paths it refuses", async () => {
+    const handler = inboundOnly(ok, { ceilingPerMinute: 2 });
+    for (let i = 0; i < 50; i++) expect((await handler(post("/rpc/me"), {})).status).toBe(404);
+    expect((await handler(post(), {})).status).toBe(200);
+    expect((await handler(post(), {})).status).toBe(200);
+    expect((await handler(post(), {})).status).toBe(429);
+  });
+
+  it("never limits the unwrapped app, which the app port serves", async () => {
+    const app = vi.fn((_request: Request, _env: unknown) => new Response("ok"));
+    inboundOnly(app, { ceilingPerMinute: 1 });
+    for (let i = 0; i < 20; i++) expect((await app(post(), {})).status).toBe(200);
+  });
+
+  it("is off at 0, and the default lets 600 a minute through", async () => {
+    const off = inboundOnly(ok, { ceilingPerMinute: 0 });
+    for (let i = 0; i < 700; i++) expect((await off(post(), {})).status).toBe(200);
+    const byDefault = inboundOnly(ok);
+    for (let i = 0; i < 600; i++) expect((await byDefault(post(), {})).status).toBe(200);
+    expect((await byDefault(post(), {})).status).toBe(429);
   });
 });

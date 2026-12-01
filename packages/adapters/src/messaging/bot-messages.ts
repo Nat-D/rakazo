@@ -1,4 +1,5 @@
 import type { BotMessageIntent, MessageBlock } from "@rakazo/contracts";
+import { storedLimitList } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_LENGTH,
   BOT_MESSAGE_TOO_LONG,
@@ -8,6 +9,8 @@ import {
   buildBotMessageWakePrompt,
   clampBotMessage,
   nextBotMessageHop,
+  RESTRICTED_BOT_MESSAGE_MAX_LENGTH,
+  RESTRICTED_BOT_MESSAGE_TOO_LONG,
   resolveBotAddress,
   retry,
   sanitizeMessagingLabel,
@@ -124,13 +127,28 @@ export async function messageBot(
     return { ok: false as const, error: BOT_MESSAGE_TOO_LONG };
   }
 
+  // A bot with a recipient list may only message those bots, only as an fyi, and only briefly.
+  const senderRow = await deps.prisma.bot.findFirst({
+    where: { id: sender.id },
+    select: { messageBotRecipients: true },
+  });
+  const recipients = storedLimitList(senderRow?.messageBotRecipients);
+  if (recipients && message.length > RESTRICTED_BOT_MESSAGE_MAX_LENGTH) {
+    return { ok: false as const, error: RESTRICTED_BOT_MESSAGE_TOO_LONG };
+  }
+
   const sourceContext = await loadBotMessageContext(deps.prisma, run.sourceMessageId);
-  const intent = input.intent ?? "request";
+  const intent: BotMessageIntent = recipients ? "fyi" : (input.intent ?? "request");
   const hop = nextBotMessageHop(sourceContext?.hop);
 
   const candidates = await deps.prisma.bot.findMany({
     where: { spaceId: run.spaceId, archivedAt: null },
-    select: { id: true, name: true, thread: { select: { id: true } } },
+    select: {
+      id: true,
+      name: true,
+      messageBotRecipients: true,
+      thread: { select: { id: true } },
+    },
   });
   const target = resolveBotAddress(candidates, {
     botId: input.bot_id,
@@ -140,6 +158,17 @@ export async function messageBot(
     return { ok: false as const, error: unresolvedBotError(candidates, sender.id) };
   }
   if (target.id === sender.id) return { ok: false as const, error: "a bot cannot message itself" };
+  if (recipients && !recipients.includes(target.id)) {
+    return {
+      ok: false as const,
+      error: `${target.name} is not one of the bots this bot may message`,
+    };
+  }
+  // A bot with a recipient list takes in text from outside, so no bot writes into its chat. The
+  // automatic returns to a requester come through here too.
+  if (storedLimitList(target.messageBotRecipients)) {
+    return { ok: false as const, error: `${target.name} does not accept bot messages` };
+  }
   if (!target.thread)
     return { ok: false as const, error: `${target.name} has no chat to deliver to` };
   const returnFrom = options?.returnFrom;
