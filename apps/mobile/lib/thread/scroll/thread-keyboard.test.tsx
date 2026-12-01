@@ -12,11 +12,10 @@ const mocks = vi.hoisted(() => ({
   handlers: {} as Record<string, Handler | undefined>,
   input: { value: null as object | null },
   reaction: null as null | (() => void),
-  visible: false,
 }));
 
 vi.mock("react-native-keyboard-controller", () => ({
-  KeyboardController: { isVisible: () => mocks.visible },
+  KeyboardController: { isVisible: () => false },
   useKeyboardHandler: (handlers: Record<string, Handler>) => {
     mocks.handlers = handlers;
   },
@@ -59,7 +58,6 @@ function keyboardEnd(progress: number) {
 beforeEach(() => {
   vi.useFakeTimers();
   mocks.input.value = null;
-  mocks.visible = false;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   root = createRoot(document.createElement("div"));
   act(() => root.render(createElement(Probe)));
@@ -124,18 +122,5 @@ describe("useThreadKeyboard", () => {
     act(() => vi.advanceTimersByTime(KEYBOARD_SETTLE_MS));
     focus(true);
     expect(keyboard.avoiding).toBe(true);
-  });
-
-  it("keeps avoiding while the keyboard is still reported up without a focused input", () => {
-    focus(true);
-    keyboardEnd(1);
-    mocks.visible = true;
-    focus(false);
-    act(() => vi.advanceTimersByTime(KEYBOARD_SETTLE_MS * 3));
-    expect(keyboard.progress.value).toBe(1);
-    expect(keyboard.avoiding).toBe(true);
-    mocks.visible = false;
-    act(() => vi.advanceTimersByTime(KEYBOARD_SETTLE_MS));
-    expect(keyboard.avoiding).toBe(false);
   });
 });

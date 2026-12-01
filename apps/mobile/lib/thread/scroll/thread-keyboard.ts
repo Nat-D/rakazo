@@ -15,7 +15,7 @@ export const KEYBOARD_SETTLE_MS = 600;
  * The keyboard's progress for the thread, frame by frame, and whether the screen should avoid it.
  * The keyboard library can miss a hide, which left the composer floating mid-screen over empty
  * space. With nothing focused for longer than a hide takes, the keyboard is down: this lowers the
- * composer and stops avoiding, unless the platform still reports the keyboard up, until the keyboard next shows or an input takes focus. Android can
+ * composer and stops avoiding until the keyboard next shows or an input takes focus. Android can
  * report a show only through transition frames, without a will-show event, and sends none at all
  * when an input focuses while its keyboard is already up, so either signal resumes avoiding.
  */
@@ -46,22 +46,13 @@ export function useThreadKeyboard() {
     [],
   );
 
-  // Counts the checks that found the keyboard still up, so the next one is scheduled.
-  const [stillUp, setStillUp] = useState(0);
   useTimeout(
     () => {
       if (progress.value === 0) return;
-      // Focus reports can drop while the keyboard stays up (a split-screen pane, a keyboard
-      // toolbar, a fold change). Padding stops then would put the composer under the keyboard.
-      if (KeyboardController.isVisible()) {
-        setStillUp((count) => count + 1);
-        return;
-      }
       progress.value = 0;
       setAvoiding(false);
     },
     focused ? null : KEYBOARD_SETTLE_MS,
-    stillUp,
   );
 
   const { input } = useReanimatedFocusedInput();
