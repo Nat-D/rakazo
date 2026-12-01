@@ -138,7 +138,7 @@ This follows `docs/self-host-webhooks.md`: publish only the inbound listener, ne
 
 **A separate Funnel node, not the existing Rakazo node.** The node that serves the UI keeps its
 Tailscale Serve config untouched. A second node with a meaningless name (for example `q7x2m`, giving
-`https://q7x2m.taile36e57.ts.net`) is the public name; the real node's name stays out of certificate logs.
+`https://<node>.<tailnet>.ts.net`) is the public name; the real node's name stays out of certificate logs.
 It runs on the VM as its own `tailscaled` in userspace-networking mode with its own state and socket, as a
 systemd unit Nat installs, tagged for Funnel with a tailnet policy line such as
 `"nodeAttrs": [{ "target": ["tag:webhooks"], "attr": ["funnel"] }]`. Its auth key is a secret (see Secrets).
@@ -162,7 +162,7 @@ Exactly two lines are added to the live `.env` (nothing is printed or committed)
 
 ```bash
 INGRESS_PROVIDER=manual
-INGRESS_PUBLIC_URL=https://q7x2m.taile36e57.ts.net
+INGRESS_PUBLIC_URL=https://<node>.<tailnet>.ts.net
 ```
 
 `INGRESS_PORT` stays unset (default 3101) and `API_HOST` is unchanged (127.0.0.1). The API opens the
