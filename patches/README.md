@@ -49,6 +49,18 @@ start at the physical left, and table layout preserves the user's scroll
 position where it still fits. Drop when an upstream release handles both
 behaviors in a vertical chat list (#6368, #6369).
 
+## `react-native-keyboard-controller@1.22.7.patch`
+
+Android keyboard height: the library converted the keyboard inset from px to dp
+with the system density, while React Native lays out with the window's own
+density, and it asked for insets again only on a configuration change. On a
+foldable's inner screen in split view the thread could pad by the wrong height
+until the device was rotated. The patch converts with the root view's density
+and requests insets again when the root view changes size. An unconfirmed fix
+for #3; 1.24.0 still has both behaviors. Drop once an upgrade converts with the
+window's density and re-reads insets on a resize, and check the composer stays
+above a split keyboard on a foldable's inner screen opened fresh in landscape.
+
 ## `react-native-screens@4.30.1.patch`
 
 Native stack sheets request horizontal bars on iOS 27.1 so UIKit positions

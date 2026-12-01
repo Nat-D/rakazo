@@ -1,0 +1,122 @@
+diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/extensions/Float.kt b/android/src/main/java/com/reactnativekeyboardcontroller/extensions/Float.kt
+index 0b33a7a67bc2d781f784fc0dc8166a064b7d8839..c92d7bdddfe2a9148ec2c1132bde0f70c5ebe335 100644
+--- a/android/src/main/java/com/reactnativekeyboardcontroller/extensions/Float.kt
++++ b/android/src/main/java/com/reactnativekeyboardcontroller/extensions/Float.kt
+@@ -1,8 +1,15 @@
+ package com.reactnativekeyboardcontroller.extensions
+ 
+ import android.content.res.Resources
++import android.view.View
+ 
+ val Float.dp: Double
+   get() = (this / Resources.getSystem().displayMetrics.density).toDouble()
+ val Float.px: Double
+   get() = (this * Resources.getSystem().displayMetrics.density).toDouble()
++
++/**
++ * Converts px to dp with the density React Native lays out with: the window's own resources.
++ * The system density can differ from it (a foldable's inner screen, a per-app display size).
++ */
++fun Float.toDp(view: View): Double = (this / view.rootView.resources.displayMetrics.density).toDouble()
+diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
+index 6eb3817789f89c684d4b5e1830b21a9cc4b2ba03..0484c3ed4e0d6989ccab37671c1ea0aedb3ef4bc 100644
+--- a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
++++ b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
+@@ -18,11 +18,11 @@ import com.reactnativekeyboardcontroller.constants.UIThread
+ import com.reactnativekeyboardcontroller.events.KeyboardTransitionEvent
+ import com.reactnativekeyboardcontroller.extensions.appearance
+ import com.reactnativekeyboardcontroller.extensions.dispatchEvent
+-import com.reactnativekeyboardcontroller.extensions.dp
+ import com.reactnativekeyboardcontroller.extensions.emitEvent
+ import com.reactnativekeyboardcontroller.extensions.isKeyboardAnimation
+ import com.reactnativekeyboardcontroller.extensions.keepShadowNodesInSync
+ import com.reactnativekeyboardcontroller.extensions.keyboardType
++import com.reactnativekeyboardcontroller.extensions.toDp
+ import com.reactnativekeyboardcontroller.interactive.InteractiveKeyboardProvider
+ import com.reactnativekeyboardcontroller.log.Logger
+ import com.reactnativekeyboardcontroller.traversal.FocusedInputHolder
+@@ -277,7 +277,7 @@ class KeyboardAnimationCallback(
+         Insets.max(it, Insets.NONE)
+       }
+     val diffY = (diff.bottom - diff.top).toFloat()
+-    val height = diffY.dp
++    val height = diffY.toDp(view)
+ 
+     var progress = 0.0
+     try {
+@@ -469,7 +469,7 @@ class KeyboardAnimationCallback(
+       }
+ 
+     // on hide it will be negative value, so we are using max function
+-    return (keyboardHeight - navigationBar).toFloat().dp.coerceAtLeast(0.0)
++    return (keyboardHeight - navigationBar).toFloat().toDp(view).coerceAtLeast(0.0)
+   }
+ 
+   private fun flushPendingStartEvent() {
+diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/views/EdgeToEdgeReactViewGroup.kt b/android/src/main/java/com/reactnativekeyboardcontroller/views/EdgeToEdgeReactViewGroup.kt
+index a8b8a7ab8d16d283b1ced5a0f8312a65b3c72070..066804a57faf400b84ec560ee418a8ee8641fc65 100644
+--- a/android/src/main/java/com/reactnativekeyboardcontroller/views/EdgeToEdgeReactViewGroup.kt
++++ b/android/src/main/java/com/reactnativekeyboardcontroller/views/EdgeToEdgeReactViewGroup.kt
+@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
+ import android.content.res.Configuration
+ import android.os.Handler
+ import android.os.Looper
++import android.view.View
+ import android.view.WindowManager
+ import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+ import android.widget.FrameLayout
+@@ -59,6 +60,15 @@ class EdgeToEdgeReactViewGroup(
+   // internal class members
+   private var eventView: ReactViewGroup? = null
+   private var wasMounted = false
++  private var insetsRootView: View? = null
++  private val rootSizeListener =
++    View.OnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
++      // A window resize without a configuration change (a foldable's split view, a pane
++      // resize) can leave the keyboard insets stale, so ask for them again after this layout.
++      if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
++        v.post { ViewCompat.requestApplyInsets(v) }
++      }
++    }
+   internal var callback: KeyboardAnimationCallback? = null
+   private val config =
+     KeyboardAnimationCallbackConfig(
+@@ -85,12 +95,14 @@ class EdgeToEdgeReactViewGroup(
+       return
+     }
+ 
++    watchRootSize(reactContext.rootView)
+     this.activate()
+   }
+ 
+   override fun onDetachedFromWindow() {
+     super.onDetachedFromWindow()
+ 
++    watchRootSize(null)
+     this.deactivate()
+   }
+ 
+@@ -102,6 +114,7 @@ class EdgeToEdgeReactViewGroup(
+   // region State manager helpers
+   private fun setupWindowInsets() {
+     val rootView = reactContext.rootView
++    watchRootSize(rootView)
+     if (rootView != null) {
+       ViewCompat.setOnApplyWindowInsetsListener(rootView) { v, insets ->
+         val content = reactContext.content
+@@ -139,6 +152,15 @@ class EdgeToEdgeReactViewGroup(
+     }
+   }
+ 
++  private fun watchRootSize(rootView: View?) {
++    if (insetsRootView === rootView) {
++      return
++    }
++    insetsRootView?.removeOnLayoutChangeListener(rootSizeListener)
++    rootView?.addOnLayoutChangeListener(rootSizeListener)
++    insetsRootView = rootView
++  }
++
+   fun setEdgeToEdge() {
+     reactContext.currentActivity?.let {
+       WindowCompat.setDecorFitsSystemWindows(
