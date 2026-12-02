@@ -1,4 +1,4 @@
-import { MessageBlock } from "@rakazo/contracts";
+import { MessageBlock, storedLimitList } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_LENGTH,
   BOT_MESSAGE_TOO_LONG,
@@ -18,6 +18,7 @@ import {
   THREAD_LOCK_TRANSACTION_OPTIONS,
   touchGroupUpdatedAt,
 } from "@rakazo/db";
+import { botMessageLimitRefusal } from "../messaging/bot-messages.js";
 import { runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
@@ -60,7 +61,7 @@ export async function handoffToGroupBot(
         thread: { select: { id: true } },
         members: {
           where: { bot: { archivedAt: null } },
-          include: { bot: { select: { id: true, name: true } } },
+          include: { bot: { select: { id: true, name: true, messageBotRecipients: true } } },
           orderBy: { createdAt: "asc" },
         },
       },
@@ -141,6 +142,14 @@ export async function handoffToGroupBot(
     if (!target) return { error: "handoff target is not a group member" } as const;
     const targetId = target.id;
     if (targetId === run.botId) return { error: "cannot hand off to yourself" } as const;
+    const sender = group.members.find((member) => member.bot.id === run.botId)?.bot;
+    const refused = botMessageLimitRefusal(
+      storedLimitList(sender?.messageBotRecipients),
+      target,
+      text,
+      input.files?.length ?? 0,
+    );
+    if (refused) return { error: refused } as const;
 
     let sourceBlocks: MessageBlock[] = [];
     if (activeSource.sourceMessage) {
@@ -228,7 +237,7 @@ export async function handoffToGroupBot(
   await deps.events.notify(committed.threadId, committed.eventSeq);
   await wakeRun(deps.jobs, committed.runId);
   return {
-    ok: true,
+    ok: true as const,
     botId: committed.botId,
     runId: committed.runId,
     groupId,

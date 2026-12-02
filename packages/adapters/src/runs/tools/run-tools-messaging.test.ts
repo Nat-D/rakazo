@@ -63,7 +63,10 @@ function callWith(name: string, args: Record<string, unknown>) {
   } as unknown as ToolCall;
 }
 
-function context(servoComputerId: string) {
+function context(
+  servoComputerId: string,
+  limits: { senderRecipients?: string[]; servoRecipients?: string[] } = {},
+) {
   const listFiles = vi.fn(async (_computer: unknown, path: string) =>
     path === "bots/bot-coder" ? [{ path: "bots/bot-coder/site", kind: "directory" }] : [],
   );
@@ -80,13 +83,23 @@ function context(servoComputerId: string) {
       name: "Servo",
       computerId: servoComputerId,
       computerSwitching: false,
+      messageBotRecipients: limits.servoRecipients ?? null,
       thread: { id: "thread-servo" },
     },
   ]);
+  const findFirst = vi.fn(async (..._args: unknown[]) => ({
+    messageBotRecipients: limits.senderRecipients ?? null,
+  }));
   const ctx = {
-    deps: { prisma: { bot: { findMany } }, sandbox: { listFiles } },
+    deps: { prisma: { bot: { findMany, findFirst } }, sandbox: { listFiles } },
     run: { id: "run-1", spaceId: "space-1", userId: "user-1", threadId: "thread-1" },
-    bot: { id: "bot-coder", name: "Coder", computerId: "computer-team", computerSwitching: false },
+    bot: {
+      id: "bot-coder",
+      name: "Coder",
+      computerId: "computer-team",
+      computerSwitching: false,
+      messageBotRecipients: limits.senderRecipients ?? null,
+    },
     thread: { id: "thread-1", groupId: "group-1" },
     computer: { mode: "team", get: vi.fn(async () => ({ id: "computer-team" })) },
     context: {},
@@ -124,7 +137,8 @@ describe("sending files to another bot", () => {
   it("passes paths on a shared computer instead of copying them", async () => {
     const { ctx, findMany } = context("computer-team");
     await messagingTools.message_bot!(ctx, callWith("message_bot", { files: ["site"] }));
-    expect(findMany).toHaveBeenCalledTimes(1);
+    // Once to check the recipient's limits, once to find its computer.
+    expect(findMany).toHaveBeenCalledTimes(2);
     expect(mocks.readWorkspaceFile).not.toHaveBeenCalled();
     expect(mocks.saveWorkspaceFile).not.toHaveBeenCalled();
     expect(mocks.messageBot).toHaveBeenCalledWith(
@@ -222,13 +236,9 @@ describe("sending files to another bot", () => {
       ),
     ).resolves.toEqual({
       error:
-        "no bot found with that id or name. Bots reachable from this space (use bot_id): Servo (bot-servo). Nothing was sent.",
+        "no bot found with that id or name. Bots reachable from this space (use bot_id): Servo (bot-servo)",
     });
-    expect(findMany).toHaveBeenCalledTimes(2);
-    expect(findMany).toHaveBeenNthCalledWith(2, {
-      where: { spaceId: "space-1", archivedAt: null },
-      select: { id: true, name: true, thread: { select: { id: true } } },
-    });
+    expect(findMany).toHaveBeenCalledTimes(1);
     expect(mocks.readWorkspaceFile).not.toHaveBeenCalled();
     expect(mocks.messageBot).not.toHaveBeenCalled();
   });
@@ -413,6 +423,60 @@ describe("posting into a group from outside it", () => {
       ),
     ).resolves.toEqual({ error: "you are not a member of that group. Nothing was posted." });
     expect(mocks.readWorkspaceFile).not.toHaveBeenCalled();
+    expect(mocks.postToGroup).not.toHaveBeenCalled();
+  });
+});
+
+describe("bot-message limits before any file is copied", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const nothingCopied = (listFiles: ReturnType<typeof vi.fn>) => {
+    expect(listFiles).not.toHaveBeenCalled();
+    expect(mocks.readWorkspaceFile).not.toHaveBeenCalled();
+    expect(mocks.saveWorkspaceFile).not.toHaveBeenCalled();
+    expect(mocks.messageBot).not.toHaveBeenCalled();
+  };
+
+  it("refuses files from a bot with a recipient list, even to a listed bot", async () => {
+    const { ctx, listFiles } = context("computer-servo", { senderRecipients: ["bot-servo"] });
+    await expect(
+      messagingTools.message_bot!(ctx, callWith("message_bot", { files: ["site.zip"] })),
+    ).resolves.toEqual({ error: "this bot cannot send files. Nothing was sent." });
+    nothingCopied(listFiles);
+  });
+
+  it("refuses a recipient off the list before copying files", async () => {
+    const { ctx, listFiles } = context("computer-servo", { senderRecipients: ["bot-other"] });
+    await expect(
+      messagingTools.message_bot!(ctx, callWith("message_bot", { files: ["site.zip"] })),
+    ).resolves.toEqual({
+      error: "Servo is not one of the bots this bot may message. Nothing was sent.",
+    });
+    nothingCopied(listFiles);
+  });
+
+  it("refuses files to a bot that accepts no bot messages before copying them", async () => {
+    const { ctx, listFiles } = context("computer-servo", { servoRecipients: ["bot-chief"] });
+    await expect(
+      messagingTools.message_bot!(ctx, callWith("message_bot", { files: ["site.zip"] })),
+    ).resolves.toEqual({ error: "Servo does not accept bot messages" });
+    nothingCopied(listFiles);
+  });
+
+  it.each([
+    ["handoff_to_bot", { group_id: "group-2" }],
+    ["post_to_group", { group_name: "Launch" }],
+    ["message_agent", { address: "agent@example.test" }],
+    ["connect_agent", { address: "agent@example.test" }],
+  ])("refuses %s from a bot with a recipient list", async (tool, args) => {
+    const { ctx, listFiles } = context("computer-servo", { senderRecipients: ["bot-servo"] });
+    await expect(
+      messagingTools[tool]!(ctx, callWith(tool, { ...args, files: ["site.zip"] })),
+    ).resolves.toEqual({
+      error: "this bot may only message the bots on its list, with message_bot. Nothing was sent.",
+    });
+    nothingCopied(listFiles);
+    expect(mocks.handoffToGroupBot).not.toHaveBeenCalled();
     expect(mocks.postToGroup).not.toHaveBeenCalled();
   });
 });

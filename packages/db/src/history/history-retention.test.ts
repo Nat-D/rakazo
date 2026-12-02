@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../database/client.js";
-import { chatHistoryRetentionDays, pruneChatHistory } from "./history-retention.js";
+import {
+  chatHistoryRetentionDays,
+  createChatHistoryPruner,
+  pruneBotChatHistory,
+  pruneChatHistory,
+} from "./history-retention.js";
 
 const NOW = new Date("2026-11-17T00:00:00.000Z");
 const CUTOFF = new Date("2026-10-18T00:00:00.000Z");
@@ -218,5 +223,64 @@ describe("pruneChatHistory", () => {
     await pruneChatHistory(prisma, 30, NOW);
     const firstArg = (raw.mock.calls as unknown[][])[0]?.[0] as TemplateStringsArray | undefined;
     expect(firstArg?.join(" ") ?? "").toContain("FROM events e");
+  });
+});
+
+describe("pruneBotChatHistory", () => {
+  function withBots(bots: Array<{ days: number | null; threadId: string }>) {
+    const fixture = database({ firstKeptSeq: 3, messageSeqs: [0, 1, 2], eventIds: ["e1"] });
+    // Only a bot that sets a window is asked for; the real query filters on it.
+    const listed = bots.filter((bot) => bot.days !== null);
+    (fixture.prisma as unknown as { bot: unknown }).bot = {
+      findMany: vi.fn(async () =>
+        listed.map((bot) => ({
+          chatHistoryRetentionDays: bot.days,
+          thread: { id: bot.threadId },
+        })),
+      ),
+    };
+    return fixture;
+  }
+  /** The cutoffs the chunks used (the loop looks again until nothing is left). */
+  const keptSince = (tx: ReturnType<typeof database>["tx"]) => [
+    ...new Set(
+      (tx.message.findFirst.mock.calls as unknown as Array<[unknown]>).map(([args]) =>
+        (args as { where: { createdAt: { gte: Date } } }).where.createdAt.gte.toISOString(),
+      ),
+    ),
+  ];
+
+  it("deletes the messages, events and compaction summary older than the bot's own cutoff", async () => {
+    const { prisma, tx } = withBots([{ days: 7, threadId: "thread-1" }]);
+    const removed = await pruneBotChatHistory(prisma, null, NOW);
+    expect(removed).toBe(4);
+    expect(keptSince(tx)).toEqual(["2026-11-10T00:00:00.000Z"]);
+    expect(tx.message.deleteMany).toHaveBeenCalledWith({
+      where: { threadId: "thread-1", seq: { lte: 2 } },
+    });
+    expect(tx.thread.update).toHaveBeenCalledWith({
+      where: { id: "thread-1" },
+      data: expect.objectContaining({ historyCompactionSummary: null }),
+    });
+  });
+
+  it("leaves a thread alone when its bot sets no window", async () => {
+    const { prisma, tx } = withBots([{ days: null, threadId: "thread-1" }]);
+    expect(await pruneBotChatHistory(prisma, 30, NOW)).toBe(0);
+    expect(tx.message.deleteMany).not.toHaveBeenCalled();
+    expect(tx.thread.update).not.toHaveBeenCalled();
+  });
+
+  it("never keeps a chat longer than the install-wide window", async () => {
+    const { prisma, tx } = withBots([{ days: 90, threadId: "thread-1" }]);
+    await pruneBotChatHistory(prisma, 30, NOW);
+    expect(keptSince(tx)).toEqual([CUTOFF.toISOString()]);
+  });
+
+  it("runs without an install-wide window, for the bots that set one", async () => {
+    const { prisma, tx } = withBots([{ days: 7, threadId: "thread-1" }]);
+    await createChatHistoryPruner(prisma, null, { now: () => NOW })();
+    expect(tx.message.deleteMany).toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 });

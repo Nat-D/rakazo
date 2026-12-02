@@ -123,6 +123,19 @@ async function pruneThreadChunk(
   );
 }
 
+/** Prunes one chat chunk by chunk. A chat that cannot be pruned (logged) must not stop the next. */
+async function pruneThread(prisma: PrismaClient, threadId: string, cutoff: Date): Promise<number> {
+  let removed = 0;
+  for (;;) {
+    const count = await bestEffort(
+      `prune chat history of thread ${threadId}`,
+      pruneThreadChunk(prisma, threadId, cutoff),
+    );
+    if (!count) return removed;
+    removed += count;
+  }
+}
+
 /**
  * Deletes chat messages, and the events that carry their content, older than `retentionDays`
  * from chats with no run in progress. Returns the number of rows deleted. Runs, task prompts,
@@ -148,32 +161,59 @@ export async function pruneChatHistory(
               ORDER BY e.seq ASC LIMIT 1) < ${cutoff}::timestamp(3)
         )
       ORDER BY t.id LIMIT ${THREAD_PAGE_SIZE}`;
-    for (const { id } of page) {
-      for (;;) {
-        // One chat that cannot be pruned (logged) must not stop the chats after it.
-        const count = await bestEffort(
-          `prune chat history of thread ${id}`,
-          pruneThreadChunk(prisma, id, cutoff),
-        );
-        if (!count) break;
-        removed += count;
-      }
-    }
+    for (const { id } of page) removed += await pruneThread(prisma, id, cutoff);
     const lastId = page.at(-1)?.id;
     if (!lastId || page.length < THREAD_PAGE_SIZE) return removed;
     after = lastId;
   }
 }
 
-/** Prunes about once an hour from the reconciler's frequent tick. */
+/**
+ * Deletes what is past the window of a bot that sets its own `chatHistoryRetentionDays`, from
+ * that bot's chat. The window can only be shorter than the install-wide one (`installDays`, null
+ * when unset), so a longer value changes nothing. The pruner above, which never reads a bot's
+ * setting, leaves these chats to this one when they are within the install-wide window. Rows
+ * deleted, as for pruneChatHistory.
+ */
+export async function pruneBotChatHistory(
+  prisma: PrismaClient,
+  installDays: number | null,
+  now = new Date(),
+): Promise<number> {
+  const bots = await prisma.bot.findMany({
+    where: { chatHistoryRetentionDays: { not: null }, thread: { isNot: null } },
+    select: { chatHistoryRetentionDays: true, thread: { select: { id: true } } },
+  });
+  let removed = 0;
+  for (const bot of bots) {
+    if (!bot.thread || bot.chatHistoryRetentionDays === null) continue;
+    const days =
+      installDays === null
+        ? bot.chatHistoryRetentionDays
+        : Math.min(installDays, bot.chatHistoryRetentionDays);
+    removed += await pruneThread(prisma, bot.thread.id, new Date(now.getTime() - days * DAY_MS));
+  }
+  return removed;
+}
+
+/**
+ * Prunes about once an hour from the reconciler's frequent tick: the install-wide window when one
+ * is set, and every bot's own shorter one.
+ */
 export function createChatHistoryPruner(
   prisma: PrismaClient,
-  retentionDays: number,
+  retentionDays: number | null,
   options: { intervalMs?: number; now?: () => Date } = {},
 ): () => Promise<void> {
   return createRetentionPruner(
     "chat.history",
-    (at) => runAsSystem("prune chat history", () => pruneChatHistory(prisma, retentionDays, at)),
+    (at) =>
+      runAsSystem("prune chat history", async () =>
+        retentionDays === null
+          ? pruneBotChatHistory(prisma, null, at)
+          : (await pruneChatHistory(prisma, retentionDays, at)) +
+            (await pruneBotChatHistory(prisma, retentionDays, at)),
+      ),
     options,
   );
 }

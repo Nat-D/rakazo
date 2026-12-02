@@ -43,17 +43,18 @@ import {
   botInboundUrl,
   noneSkipped,
   resolveBotAvatarSet,
+  storedLimitList,
   VaultPolicy,
   vaultImportLogin,
   vaultImportOrigin,
 } from "@rakazo/contracts";
 import { ClientError, displayName } from "@rakazo/core";
-import type { Prisma } from "@rakazo/db";
 import {
   botProfileLabelsChanged,
   commitBotUpdate,
   IsolationError,
   isRecordNotFound,
+  Prisma,
   recordSecurityEvent,
   restoreBotUnderComputerQuota,
   settingsTarget,
@@ -394,6 +395,10 @@ export function botsRoutes(ctx: RouterContext) {
           computerMode: source.computer?.scope === "dedicated" ? "dedicated" : "team",
           ...carriedBotModelPin(source),
           disabledBuiltinTools: source.disabledBuiltinTools,
+          // A copy of a limited bot is just as limited.
+          enabledBuiltinTools: storedLimitList(source.enabledBuiltinTools),
+          messageBotRecipients: storedLimitList(source.messageBotRecipients),
+          chatHistoryRetentionDays: source.chatHistoryRetentionDays ?? null,
           replyMode: source.replyMode,
         });
         const assignments = await deps.prisma.botMcpServer.findMany({
@@ -499,6 +504,16 @@ export function botsRoutes(ctx: RouterContext) {
             ...(input.replyMode !== undefined ? { replyMode: input.replyMode } : {}),
             ...(input.disabledBuiltinTools !== undefined
               ? { disabledBuiltinTools: input.disabledBuiltinTools }
+              : {}),
+            // A null clears the limit; Prisma needs its own marker for a null on a list column.
+            ...(input.enabledBuiltinTools !== undefined
+              ? { enabledBuiltinTools: input.enabledBuiltinTools ?? Prisma.DbNull }
+              : {}),
+            ...(input.messageBotRecipients !== undefined
+              ? { messageBotRecipients: input.messageBotRecipients ?? Prisma.DbNull }
+              : {}),
+            ...(input.chatHistoryRetentionDays !== undefined
+              ? { chatHistoryRetentionDays: input.chatHistoryRetentionDays }
               : {}),
           },
         }).catch((error) => {

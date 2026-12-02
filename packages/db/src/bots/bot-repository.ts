@@ -14,6 +14,7 @@ import {
   InstructionVersionSchema,
   initialBotMemory,
   resolveBotAvatarSet,
+  storedLimitList,
 } from "@rakazo/contracts";
 import { displayName, phoneCallSettings, ringingCall } from "@rakazo/core";
 import type { ComputerMode } from "../computers/computers.js";
@@ -105,6 +106,9 @@ function mapBot(
     fleetManagement?: boolean;
     replyMode?: string;
     disabledBuiltinTools?: string[];
+    enabledBuiltinTools?: unknown;
+    messageBotRecipients?: unknown;
+    chatHistoryRetentionDays?: number | null;
     webhookSecretId?: string | null;
     spawnKey?: string | null;
   },
@@ -154,6 +158,9 @@ function mapBot(
     replyMode: bot.replyMode === "messages" ? "messages" : "chat",
     // Stored lists may name a tool that no longer exists; settings resend what they read.
     disabledBuiltinTools: [...disabledBuiltinToolSet(bot.disabledBuiltinTools)],
+    enabledBuiltinTools: storedLimitList(bot.enabledBuiltinTools),
+    messageBotRecipients: storedLimitList(bot.messageBotRecipients),
+    chatHistoryRetentionDays: bot.chatHistoryRetentionDays ?? null,
     webhookConfigured: Boolean(bot.webhookSecretId),
     spawnKey: bot.spawnKey ?? null,
     incomingCall,
@@ -471,6 +478,10 @@ export function createRepos(
         modelId?: string | null;
         thinkingLevel?: string | null;
         disabledBuiltinTools?: string[];
+        /** The per-bot limits; a child created without them takes its parent's. */
+        enabledBuiltinTools?: string[] | null;
+        messageBotRecipients?: string[] | null;
+        chatHistoryRetentionDays?: number | null;
         initialMessage?: {
           role: "user" | "bot" | "system";
           blocks: MessageBlock[];
@@ -487,6 +498,9 @@ export function createRepos(
       let modelId = input.modelId ?? null;
       let thinkingLevel = input.thinkingLevel ?? null;
       let disabledBuiltinTools = input.disabledBuiltinTools ?? [];
+      let enabledBuiltinTools = input.enabledBuiltinTools ?? null;
+      let messageBotRecipients = input.messageBotRecipients ?? null;
+      let chatHistoryRetentionDays = input.chatHistoryRetentionDays ?? null;
       if (input.parentBotId) {
         const parent = await prisma.bot.findFirst({
           where: {
@@ -503,6 +517,13 @@ export function createRepos(
         if (input.disabledBuiltinTools === undefined) {
           disabledBuiltinTools = parent.disabledBuiltinTools;
         }
+        // A child never has fewer limits than the bot that made it.
+        if (input.enabledBuiltinTools === undefined)
+          enabledBuiltinTools = storedLimitList(parent.enabledBuiltinTools);
+        if (input.messageBotRecipients === undefined)
+          messageBotRecipients = storedLimitList(parent.messageBotRecipients);
+        if (input.chatHistoryRetentionDays === undefined)
+          chatHistoryRetentionDays = parent.chatHistoryRetentionDays ?? null;
       }
       const computerMode = input.computerMode ?? resolveDefaultComputerMode();
       const settings = await prisma.deploymentSettings.findUnique({ where: { id: "default" } });
@@ -583,6 +604,10 @@ export function createRepos(
               modelId,
               thinkingLevel,
               disabledBuiltinTools,
+              // Left out, a list column stays NULL: no limit.
+              ...(enabledBuiltinTools ? { enabledBuiltinTools } : {}),
+              ...(messageBotRecipients ? { messageBotRecipients } : {}),
+              chatHistoryRetentionDays,
             },
           });
           const thread = await tx.thread.create({

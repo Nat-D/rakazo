@@ -66,6 +66,7 @@ import { APPROVED_EFFECT_REPLAY_ORDER } from "../lifecycle/run-effects.js";
 import { createRunWorkspaceCheckpoint, failRunBeforeTurn } from "../lifecycle/run-lifecycle.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
+  filterToolsToAllowList,
   offersAgentConnectionTools,
   selectBuiltinToolsForRun,
   unavailableBuiltinToolReasons,
@@ -783,19 +784,27 @@ export async function selectRunTools(
       ? agentConnectionTools.filter((tool) => !disabledBuiltinTools.has(tool.name))
       : []),
   ];
-  const strategicBuiltins = filterStrategicInitiativeTools(builtins, {
-    trigger: run.trigger,
-    clientNonce: run.clientNonce,
-  });
+  // A bot with an allow-list is offered those names only, from every family below, so a tool
+  // added later stays off for it. Nothing set keeps every tool its other settings allow.
+  const onAllowList = <T extends { name: string }>(tools: readonly T[]): T[] =>
+    filterToolsToAllowList(tools, bot.enabledBuiltinTools);
+  const strategicBuiltins = onAllowList(
+    filterStrategicInitiativeTools(builtins, {
+      trigger: run.trigger,
+      clientNonce: run.clientNonce,
+    }),
+  );
   // Connector and MCP results are other services' text, which a routine with its owner's computer
   // never reads (see selectBuiltinToolsForRun's ownPromptOnly).
   const exposedConnectorTools = ownerComputerRoutine
     ? []
     : discovered.filter((tool) => !builtinAgentTools.some((builtin) => builtin.name === tool.name));
-  const strategicConnectorTools = filterStrategicInitiativeTools(exposedConnectorTools, {
-    trigger: run.trigger,
-    clientNonce: run.clientNonce,
-  });
+  const strategicConnectorTools = onAllowList(
+    filterStrategicInitiativeTools(exposedConnectorTools, {
+      trigger: run.trigger,
+      clientNonce: run.clientNonce,
+    }),
+  );
   const connectorTools = new Map(strategicConnectorTools.map((tool) => [tool.name, tool] as const));
   const trustLoaders = createRunTrustLoaders(deps, {
     run,

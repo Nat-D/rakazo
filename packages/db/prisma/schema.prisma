@@ -1112,6 +1112,9 @@ model Bot {
   modelId           String?
   thinkingLevel     String?
   disabledBuiltinTools String[] @default([])
+  enabledBuiltinTools  Json?
+  messageBotRecipients Json?
+  chatHistoryRetentionDays Int?
   webhookSecretId   String?
   teamChatAmbientEnabled Boolean @default(false)
   teamChatRules          String  @default("")

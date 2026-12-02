@@ -53,6 +53,10 @@ function sourceRecords(): AccountExportRecord[] {
       modelId: null,
       thinkingLevel: null,
       disabledBuiltinTools: ["browser"],
+      enabledBuiltinTools: ["message_bot"],
+      // Its recipient comes later in the file; a bot not in the export is dropped.
+      messageBotRecipients: ["src-bot-parent", "src-bot-elsewhere"],
+      chatHistoryRetentionDays: 7,
       teamChatAmbientEnabled: false,
       teamChatRules: "",
       crossSpaceCommunication: false,
@@ -82,6 +86,9 @@ function sourceRecords(): AccountExportRecord[] {
       modelId: null,
       thinkingLevel: null,
       disabledBuiltinTools: [],
+      enabledBuiltinTools: null,
+      messageBotRecipients: null,
+      chatHistoryRetentionDays: null,
       teamChatAmbientEnabled: false,
       teamChatRules: "",
       crossSpaceCommunication: false,
@@ -460,6 +467,11 @@ describePostgres("account import (PostgreSQL)", () => {
     expect(child.dailyCheckIns).toBe(false);
     expect(parent.dailyCheckIns).toBe(false);
     expect(child.disabledBuiltinTools).toEqual(["browser"]);
+    expect(child.enabledBuiltinTools).toEqual(["message_bot"]);
+    expect(child.messageBotRecipients).toEqual([parent.id]);
+    expect(child.chatHistoryRetentionDays).toBe(7);
+    expect(parent.enabledBuiltinTools).toBeNull();
+    expect(parent.messageBotRecipients).toBeNull();
     const section = await system.botSection.findFirstOrThrow({ where: { spaceId } });
     expect(child.sectionId).toBe(section.id);
     expect(child.computer).not.toBeNull();

@@ -1,4 +1,5 @@
 import type { BotMessageIntent, MessageBlock } from "@rakazo/contracts";
+import { storedLimitList } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_LENGTH,
   BOT_MESSAGE_TOO_LONG,
@@ -8,7 +9,10 @@ import {
   buildBotMessageWakePrompt,
   clampBotMessage,
   nextBotMessageHop,
+  RESTRICTED_BOT_MESSAGE_FILES,
+  RESTRICTED_BOT_MESSAGE_TOO_LONG,
   resolveBotAddress,
+  restrictedBotMessageTooLong,
   retry,
   sanitizeMessagingLabel,
 } from "@rakazo/core";
@@ -95,6 +99,68 @@ export function unresolvedBotError(
   }`;
 }
 
+/**
+ * Why the per-bot limits refuse a message between two bots, or nothing. A sender with a recipient
+ * list (`messageBotRecipients`) may message only those bots, with no files, in at most
+ * RESTRICTED_BOT_MESSAGE_MAX_LENGTH characters; a bot with a list accepts no bot messages at all.
+ * message_bot and handoff_to_bot apply it. A group post or a connected agent reaches a bot only
+ * through a group it is in or a connection it accepted, which its owner keeps it out of.
+ */
+export function botMessageLimitRefusal(
+  senderRecipients: string[] | null,
+  target: { id: string; name: string; messageBotRecipients?: unknown },
+  trimmedMessage: string,
+  fileCount: number,
+): string | undefined {
+  if (senderRecipients) {
+    if (!senderRecipients.includes(target.id))
+      return `${target.name} is not one of the bots this bot may message. Nothing was sent.`;
+    if (fileCount > 0) return RESTRICTED_BOT_MESSAGE_FILES;
+    if (restrictedBotMessageTooLong(trimmedMessage)) return RESTRICTED_BOT_MESSAGE_TOO_LONG;
+  }
+  // A bot with a recipient list takes in text from outside, so no bot writes into its chat. The
+  // automatic returns to a requester come through here too.
+  if (storedLimitList(target.messageBotRecipients))
+    return `${target.name} does not accept bot messages`;
+}
+
+/**
+ * Resolves the recipient of a bot message and applies the per-bot limits. message_bot runs this
+ * before it copies any files, so a refused send leaves nothing behind; messageBot runs it again.
+ */
+export async function admitBotMessage(
+  prisma: PrismaClient,
+  run: { spaceId: string },
+  sender: { id: string },
+  input: { bot_id?: string; confirm_name?: string; message: string; fileCount: number },
+) {
+  const senderRow = await prisma.bot.findFirst({
+    where: { id: sender.id },
+    select: { messageBotRecipients: true },
+  });
+  const recipients = storedLimitList(senderRow?.messageBotRecipients);
+  const candidates = await prisma.bot.findMany({
+    where: { spaceId: run.spaceId, archivedAt: null },
+    select: {
+      id: true,
+      name: true,
+      messageBotRecipients: true,
+      thread: { select: { id: true } },
+    },
+  });
+  const target = resolveBotAddress(candidates, {
+    botId: input.bot_id,
+    name: input.confirm_name,
+  });
+  if (!target) {
+    return { ok: false as const, error: unresolvedBotError(candidates, sender.id) };
+  }
+  if (target.id === sender.id) return { ok: false as const, error: "a bot cannot message itself" };
+  const refused = botMessageLimitRefusal(recipients, target, input.message.trim(), input.fileCount);
+  if (refused) return { ok: false as const, error: refused };
+  return { ok: true as const, target, restricted: recipients !== null };
+}
+
 export async function messageBot(
   deps: Pick<ExecutorDeps, "prisma" | "events" | "jobs" | "runLease">,
   run: {
@@ -124,22 +190,17 @@ export async function messageBot(
     return { ok: false as const, error: BOT_MESSAGE_TOO_LONG };
   }
 
+  const admitted = await admitBotMessage(deps.prisma, run, sender, {
+    bot_id: input.bot_id,
+    confirm_name: input.confirm_name,
+    message,
+    fileCount: input.files?.length ?? 0,
+  });
+  if (!admitted.ok) return admitted;
+  const { target, restricted } = admitted;
   const sourceContext = await loadBotMessageContext(deps.prisma, run.sourceMessageId);
-  const intent = input.intent ?? "request";
+  const intent: BotMessageIntent = restricted ? "fyi" : (input.intent ?? "request");
   const hop = nextBotMessageHop(sourceContext?.hop);
-
-  const candidates = await deps.prisma.bot.findMany({
-    where: { spaceId: run.spaceId, archivedAt: null },
-    select: { id: true, name: true, thread: { select: { id: true } } },
-  });
-  const target = resolveBotAddress(candidates, {
-    botId: input.bot_id,
-    name: input.confirm_name,
-  });
-  if (!target) {
-    return { ok: false as const, error: unresolvedBotError(candidates, sender.id) };
-  }
-  if (target.id === sender.id) return { ok: false as const, error: "a bot cannot message itself" };
   if (!target.thread)
     return { ok: false as const, error: `${target.name} has no chat to deliver to` };
   const returnFrom = options?.returnFrom;

@@ -37,6 +37,7 @@ function createDeps(
       spaceId: string;
       userId: string;
       webhookSecretId: string | null;
+      messageBotRecipients?: unknown;
       thread: { id: string } | null;
     } | null;
     secret?: {
@@ -1432,5 +1433,106 @@ describe("webhook secret cache", () => {
     expect(load).toHaveBeenCalledTimes(1_001);
     await loadWebhookTarget(deps, cache, "bot-1");
     expect(load).toHaveBeenCalledTimes(1_002);
+  });
+});
+
+describe("per-bot delivery limits", () => {
+  const routine = { id: "routine-1", name: "Intake", prompt: "triage" };
+  // Only a bot with a recipient list is capped.
+  const intakeBot = (id = "bot-1", threadId = "thread-1") => ({
+    id,
+    spaceId: "ws-1",
+    userId: "user-1",
+    webhookSecretId: "secret-1",
+    messageBotRecipients: ["bot-chief"],
+    thread: { id: threadId },
+  });
+  const deliver = (app: Hono, botId = "bot-1") =>
+    app.request(`/api/v1/bots/${botId}/webhook`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+      body: JSON.stringify({ text: "hi", at: Math.random() }),
+    });
+  const mountWith = (deps: WebhookDeps, limits: Parameters<typeof mountWebhookHttpRoutes>[2]) => {
+    const app = new Hono();
+    mountWebhookHttpRoutes(app, deps, limits);
+    return app;
+  };
+
+  it("answers 429 with Retry-After past the minute cap, and starts no run for the extra", async () => {
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
+    const app = mountWith(deps, { perMinute: 2, perDay: 100 });
+    expect((await deliver(app)).status).toBe(200);
+    expect((await deliver(app)).status).toBe(200);
+    const started = deps.sendUserMessage.mock.calls.length;
+    const refused = await deliver(app);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(deps.sendUserMessage.mock.calls.length).toBe(started);
+    expect(deps.findRoutines).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens a new window after a minute", async () => {
+    let clock = 5_000;
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
+    const app = mountWith(deps, { perMinute: 1, perDay: 100, now: () => clock });
+    expect((await deliver(app)).status).toBe(200);
+    expect((await deliver(app)).status).toBe(429);
+    clock += 60_001;
+    expect((await deliver(app)).status).toBe(200);
+  });
+
+  it("stops at the daily cap even when the minute cap is not reached", async () => {
+    let clock = 5_000;
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
+    const app = mountWith(deps, { perMinute: 100, perDay: 3, now: () => clock });
+    for (let i = 0; i < 3; i++) {
+      expect((await deliver(app)).status).toBe(200);
+      clock += 61_000;
+    }
+    const refused = await deliver(app);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(3_600);
+  });
+
+  it("counts each bot on its own", async () => {
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
+    const bots: Record<string, unknown> = {
+      "bot-1": intakeBot("bot-1", "t1"),
+      "bot-2": intakeBot("bot-2", "t2"),
+    };
+    (deps.prisma.bot.findUnique as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async (args: { where: { id: string } }) => bots[args.where.id] ?? null,
+    );
+    const app = mountWith(deps, { perMinute: 1, perDay: 100 });
+    expect((await deliver(app, "bot-1")).status).toBe(200);
+    expect((await deliver(app, "bot-1")).status).toBe(429);
+    expect((await deliver(app, "bot-2")).status).toBe(200);
+  });
+
+  it("does not count a request with a wrong key", async () => {
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
+    const app = mountWith(deps, { perMinute: 1, perDay: 100 });
+    for (let i = 0; i < 5; i++) {
+      const res = await app.request("/api/v1/bots/bot-1/webhook", {
+        method: "POST",
+        headers: { authorization: "Bearer wrong", "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(res.status).toBe(401);
+    }
+    expect((await deliver(app)).status).toBe(200);
+  });
+
+  it("leaves a bot with no recipient list uncapped, so existing webhooks keep working", async () => {
+    const deps = createDeps({ routines: [routine] });
+    const app = mountWith(deps, { perMinute: 1, perDay: 1 });
+    for (let i = 0; i < 5; i++) expect((await deliver(app)).status).toBe(200);
+  });
+
+  it("is off at 0", async () => {
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
+    const app = mountWith(deps, { perMinute: 0, perDay: 0 });
+    for (let i = 0; i < 20; i++) expect((await deliver(app)).status).toBe(200);
   });
 });

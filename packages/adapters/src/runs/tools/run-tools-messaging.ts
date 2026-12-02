@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { ATTACHMENT_MAX_COUNT } from "@rakazo/contracts";
+import { ATTACHMENT_MAX_COUNT, storedLimitList } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_LENGTH,
   BOT_MESSAGE_TOO_LONG,
@@ -19,7 +19,7 @@ import {
   normalizeWorkspacePath,
   resolveBotWorkspacePath,
 } from "../../computers/screens/computer-support.js";
-import { messageBot, unresolvedBotError } from "../../messaging/bot-messages.js";
+import { admitBotMessage, messageBot, unresolvedBotError } from "../../messaging/bot-messages.js";
 import { startBackgroundHelper } from "../../tasks/background-helpers.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
@@ -38,6 +38,15 @@ import {
 import type { ToolCall, ToolHandlers } from "./run-tool-gate.js";
 import type { AttachmentBlock } from "./run-tools-files.js";
 import { readWorkspaceFile, saveWorkspaceFile } from "./run-tools-files.js";
+
+/**
+ * A bot with a recipient list reaches other bots only through message_bot, where the list is
+ * enforced, never through a group or a connected agent.
+ */
+function restrictedSenderError(ctx: RunContext): string | undefined {
+  if (storedLimitList(ctx.bot.messageBotRecipients))
+    return "this bot may only message the bots on its list, with message_bot. Nothing was sent.";
+}
 
 const ZIP_HELPS = new Set(["file not found or unreadable", "unsupported attachment type"]);
 
@@ -328,6 +337,19 @@ export const messagingTools: ToolHandlers = {
     const { args, effectKey } = call;
     const invalid = messageError(ctx, args.message);
     if (invalid) return call.finish({ error: invalid });
+    const paths = filePaths(call);
+    if ("error" in paths) return call.finish({ error: paths.error });
+    // With files, the recipient and the per-bot limits are checked before any is copied, so a
+    // refused send leaves nothing in another bot's storage. messageBot checks a plain message.
+    if (paths.length) {
+      const admitted = await admitBotMessage(deps.prisma, run, bot, {
+        bot_id: args.bot_id ? String(args.bot_id) : undefined,
+        confirm_name: args.confirm_name ? String(args.confirm_name) : undefined,
+        message: redactSecrets(String(args.message ?? ""), ctx.secrets),
+        fileCount: paths.length,
+      });
+      if (!admitted.ok) return call.finish({ error: admitted.error });
+    }
     const stored = await prepareSentFiles(ctx, call, {
       botId: args.bot_id ? String(args.bot_id) : undefined,
       name: args.confirm_name ? String(args.confirm_name) : undefined,
@@ -363,6 +385,8 @@ export const messagingTools: ToolHandlers = {
   async connect_agent(ctx, call) {
     const { deps, run, bot } = ctx;
     const { args } = call;
+    const restricted = restrictedSenderError(ctx);
+    if (restricted) return call.finish({ error: restricted });
     const result = await connectAgent(
       deps,
       { ...run, sourceMessageId: run.sourceMessageId },
@@ -391,6 +415,8 @@ export const messagingTools: ToolHandlers = {
   async message_agent(ctx, call) {
     const { deps, run, bot } = ctx;
     const { args, effectKey } = call;
+    const restricted = restrictedSenderError(ctx);
+    if (restricted) return call.finish({ error: restricted });
     const result = await messageConnectedAgent(
       deps,
       { ...run, sourceMessageId: run.sourceMessageId },
@@ -409,6 +435,8 @@ export const messagingTools: ToolHandlers = {
     const { args, effectKey } = call;
     const groupId = args.group_id ? String(args.group_id).trim() : thread.groupId;
     if (!groupId) return call.finish({ error: "group_id is required outside a group chat" });
+    const restricted = restrictedSenderError(ctx);
+    if (restricted) return call.finish({ error: restricted });
     const invalid = messageError(ctx, args.message);
     if (invalid) return call.finish({ error: invalid });
     const stored = await prepareSentFiles(ctx, call, {
@@ -436,6 +464,8 @@ export const messagingTools: ToolHandlers = {
   async post_to_group(ctx, call) {
     const { deps, run } = ctx;
     const { args, effectKey } = call;
+    const restricted = restrictedSenderError(ctx);
+    if (restricted) return call.finish({ error: restricted });
     const invalid = messageError(ctx, args.message);
     if (invalid) return call.finish({ error: invalid });
     const group = await findPostableGroup(deps.prisma, run, {

@@ -33,6 +33,8 @@ function deps(
     uniqueConflictOnCommit?: boolean;
     transactionConflictOnce?: boolean;
     deletingSpace?: boolean;
+    /** The sender's `messageBotRecipients`; unset leaves it unrestricted. */
+    senderRecipients?: unknown;
   } = {},
 ) {
   const enqueue = vi.fn().mockResolvedValue(undefined);
@@ -80,7 +82,15 @@ function deps(
   let transactionAttempts = 0;
   const prisma = {
     bot: {
-      findFirst: vi.fn().mockResolvedValue(options.requesterArchived ? null : { id: "bot-target" }),
+      findFirst: vi
+        .fn()
+        .mockImplementation(async (args: { where?: { id?: string } }) =>
+          args?.where?.id === sender.id
+            ? { id: sender.id, messageBotRecipients: options.senderRecipients ?? null }
+            : options.requesterArchived
+              ? null
+              : { id: "bot-target" },
+        ),
       findMany: vi
         .fn()
         .mockResolvedValue(
@@ -633,6 +643,154 @@ describe("messaging another bot", () => {
       { bot_id: "bot-target", message: "carry on" },
     );
     expect(sent.ok).toBe(true);
+  });
+});
+
+describe("a bot with a recipient list", () => {
+  const targets = [
+    { id: "bot-target", name: "Analyst", thread: { id: "thread-target" } },
+    { id: "bot-other", name: "Other", thread: { id: "thread-other" } },
+    {
+      id: "bot-intake",
+      name: "Intake",
+      messageBotRecipients: ["bot-target"],
+      thread: { id: "thread-intake" },
+    },
+  ];
+
+  it("delivers a 600-character message to a listed bot, and sends it as an fyi", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "x".repeat(600),
+      intent: "request",
+    });
+    expect(sent).toMatchObject({ ok: true, botId: "bot-target" });
+    expect(harness.tx.run.create).toHaveBeenCalledTimes(1);
+    const blocks = harness.tx.message.create.mock.calls.map(
+      ([arg]) =>
+        (arg as { data: { blocks: Array<{ kind: string; intent?: string }> } }).data.blocks,
+    );
+    expect(blocks.flat().filter((block) => block.kind.startsWith("bot_message_"))).toEqual([
+      expect.objectContaining({ kind: "bot_message_sent", intent: "fyi" }),
+      expect.objectContaining({ kind: "bot_message_received", intent: "fyi" }),
+    ]);
+  });
+
+  it("rejects 601 characters: an error, nothing stored in the recipient's chat, no run", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "x".repeat(601),
+    });
+    expect(sent).toMatchObject({ ok: false, error: expect.stringMatching(/600 character limit/) });
+    expect(harness.tx.message.create).not.toHaveBeenCalled();
+    expect(harness.tx.run.create).not.toHaveBeenCalled();
+    expect(harness.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("counts characters, not UTF-16 units: 600 emoji are delivered and 601 are not", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const ok = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "😀".repeat(600),
+    });
+    expect(ok).toMatchObject({ ok: true });
+    const over = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "😀".repeat(601),
+    });
+    expect(over).toMatchObject({ ok: false, error: expect.stringMatching(/600 character limit/) });
+  });
+
+  it("refuses files from it, and stores nothing", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "hello",
+      files: [
+        {
+          kind: "file",
+          artifactId: "artifact-1",
+          name: "notes.txt",
+          mimeType: "text/plain",
+          size: 5,
+        },
+      ],
+    });
+    expect(sent).toMatchObject({ ok: false, error: expect.stringMatching(/cannot send files/) });
+    expect(harness.tx.message.create).not.toHaveBeenCalled();
+  });
+
+  it("counts the trimmed text, as the general limit does", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: `  ${"x".repeat(600)}  `,
+    });
+    expect(sent).toMatchObject({ ok: true });
+  });
+
+  it("refuses a bot that is not on the list, and starts no run", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-other",
+      message: "hello",
+    });
+    expect(sent).toMatchObject({ ok: false });
+    expect(harness.tx.run.create).not.toHaveBeenCalled();
+  });
+
+  it("with an empty list, may message nobody", async () => {
+    const harness = deps({ bots: targets, senderRecipients: [] });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "hello",
+    });
+    expect(sent).toMatchObject({ ok: false });
+  });
+
+  it("keeps a damaged stored list restrictive instead of lifting it", async () => {
+    const harness = deps({ bots: targets, senderRecipients: { not: "a list" } });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "hello",
+    });
+    expect(sent).toMatchObject({ ok: false });
+    expect(harness.tx.run.create).not.toHaveBeenCalled();
+  });
+
+  it("accepts no bot messages: a message to it from any bot is refused", async () => {
+    const harness = deps({ bots: targets });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-intake",
+      message: "hello",
+    });
+    expect(sent).toMatchObject({ ok: false, error: expect.stringMatching(/does not accept/) });
+    expect(harness.tx.message.create).not.toHaveBeenCalled();
+    expect(harness.tx.run.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses an automatic return to it as well", async () => {
+    const harness = deps({ bots: targets });
+    const sent = await messageBot(
+      harness.deps,
+      run,
+      sender,
+      { bot_id: "bot-intake", message: "done", intent: "result" },
+      { returnFrom: "ended" },
+    );
+    expect(sent).toMatchObject({ ok: false });
+    expect(harness.tx.run.create).not.toHaveBeenCalled();
+  });
+
+  it("leaves a bot with no list at the 8,000-character limit and its own intent", async () => {
+    const harness = deps({ bots: targets });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "x".repeat(8_000),
+    });
+    expect(sent).toMatchObject({ ok: true });
   });
 });
 
