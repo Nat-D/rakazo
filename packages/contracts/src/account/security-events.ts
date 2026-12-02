@@ -36,6 +36,10 @@ export const SECURITY_EVENT_TYPES = [
   "organization.invitation.sent",
   "egress.refused",
   "rate_limit.hit",
+  "secret_source.read",
+  "secret_ref.refused",
+  "bot.mcp_server.assigned",
+  "bot.mcp_server.unassigned",
 ] as const;
 
 export const SecurityEventTypeSchema = z.enum(SECURITY_EVENT_TYPES);

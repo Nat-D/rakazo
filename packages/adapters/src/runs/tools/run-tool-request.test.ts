@@ -5,6 +5,7 @@ import { buildApprovalAskBlock } from "../../approvals/approval-ask.js";
 import { relabelVaultItem, resolveLoginFill, storeBotSecret } from "../../secrets/bot-secrets.js";
 import { fakeDatabase } from "../../secrets/bot-secrets.test-support.js";
 import { EncryptedSecretStore } from "../../secrets/secrets.js";
+import { createSecretSources } from "../../secrets/sources/secret-sources.js";
 import { LOGIN_CODE_FIELD, vaultLoginUseOf } from "../../secrets/vault/vault-card-use.js";
 import type { ToolRequest } from "./run-tool-request.js";
 import { prepareScheduleUpdateApproval, prepareToolRequest } from "./run-tool-request.js";
@@ -1265,5 +1266,60 @@ describe("a schedule_update that needs an approval preview", () => {
       error: "The schedule changed while saving. Call schedule_list and try again.",
     });
     expect(updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("prepareToolRequest: wiring a secret into another bot", () => {
+  function wiringCall(input: {
+    executionAgent?: string;
+    trigger?: string;
+    ownerStartedRun?: boolean;
+  }) {
+    const read = vi.fn(async () => new Uint8Array());
+    const claims = vi.fn();
+    const ctx = {
+      deps: {
+        prisma: {
+          steeringMessage: { findFirst: async () => null },
+          bot: { findUnique: async () => ({ fleetManagement: true }) },
+          $transaction: claims,
+        },
+        secretSources: createSecretSources([], read),
+      },
+      run: { trigger: input.trigger ?? "user", spaceId: "space-1", userId: "user-1" },
+      fleetRun: { spaceId: "space-1", userId: "user-1", botId: "bot-1", runId: "run-1" },
+      bot: { id: "bot-1", name: "Me" },
+      thread: { id: "thread-1", groupId: null },
+      context: { signal: new AbortController().signal },
+      state: {},
+      runId: "run-1",
+      secrets: [],
+      source: { messagingChannelRun: false, ownerStartedRun: input.ownerStartedRun ?? true },
+      trust: { receivedOutsideMessage: async () => false },
+    };
+    const request = {
+      name: "set_child_webhook_secret",
+      args: { bot_id: "lead", secret_ref: { source: "hub", key: "lead.webhook-secret" } },
+      executionId: JSON.stringify(["pi-tool", input.executionAgent ?? "main", "call-1"]),
+    } as unknown as ToolRequest;
+    return { prepared: prepareToolRequest(ctx as never, request), read, claims, request };
+  }
+
+  it("refuses a helper's call before any check, audit row or read", async () => {
+    const call = wiringCall({ executionAgent: "helper-1" });
+    await expect(call.prepared).resolves.toEqual({
+      error: "Helpers cannot wire secrets. Do it yourself.",
+    });
+    expect(call.claims).not.toHaveBeenCalled();
+    expect(call.read).not.toHaveBeenCalled();
+  });
+
+  it("refuses it in a routine, which nobody is watching, before any read", async () => {
+    const call = wiringCall({ trigger: "routine" });
+    await expect(call.prepared).resolves.toEqual({
+      error: expect.stringContaining("cannot run from a routine"),
+    });
+    expect(call.read).not.toHaveBeenCalled();
+    expect(call.request.fleetSummary).toBeUndefined();
   });
 });

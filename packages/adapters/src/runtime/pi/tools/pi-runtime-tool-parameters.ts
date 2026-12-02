@@ -450,8 +450,13 @@ export function prepareFleetArguments(
   toolName: string,
   raw: Record<string, unknown>,
 ): Record<string, unknown> {
-  // A routine's timing fields are numbers and one-of branches; only the blanks are dropped.
-  if (toolName === "create_child_routine") {
+  // A routine's timing fields are numbers and one-of branches, and a secret reference is an
+  // object; only the blanks are dropped.
+  if (
+    toolName === "create_child_routine" ||
+    toolName === "set_child_webhook_secret" ||
+    toolName === "wire_child_mcp_server"
+  ) {
     return Object.fromEntries(Object.entries(raw).filter(([, value]) => argumentGiven(value)));
   }
   const out: Record<string, unknown> = {};

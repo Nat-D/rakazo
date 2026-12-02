@@ -65,14 +65,22 @@ import {
 } from "./schedule-tools.js";
 import { describeRoutineTiming } from "./schedule-update-view.js";
 
-/** The fleet writes resolved up front so an approval card can show what will run. */
+/**
+ * The fleet writes resolved up front so an approval card can show what will run. Secret wirings
+ * read a value to build their card, so they are prepared with the run (see prepareSecretWiring).
+ */
 export type FleetApprovalToolName = Exclude<
   (typeof FLEET_WRITE_TOOL_NAMES)[number],
-  "organize_bot"
+  "organize_bot" | "set_child_webhook_secret" | "wire_child_mcp_server"
 >;
 
 export function isFleetApprovalTool(name: string): name is FleetApprovalToolName {
-  return name !== "organize_bot" && (FLEET_WRITE_TOOL_NAMES as readonly string[]).includes(name);
+  return (
+    name !== "organize_bot" &&
+    name !== "set_child_webhook_secret" &&
+    name !== "wire_child_mcp_server" &&
+    (FLEET_WRITE_TOOL_NAMES as readonly string[]).includes(name)
+  );
 }
 
 /** All scope comes from the run; no tool argument may name a space or user. */

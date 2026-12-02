@@ -9,6 +9,9 @@ import { BUILTIN_TOOL_NAMES } from "@rakazo/contracts";
 export { isSecretAskBlock } from "../asks/ask-kind.js";
 
 import { humanizeToolName } from "../messages/events.js";
+import { OWNER_CARD_EVERY_MODE_TOOLS } from "./every-mode-tools.js";
+
+export { toolAsksInEveryMode } from "./every-mode-tools.js";
 
 const APPROVAL_EXEMPT_TOOLS = new Set([
   "computer_observe",
@@ -106,6 +109,7 @@ const EXPLICIT_APPROVAL_BUILTIN_TOOLS = new Set([
   "claim_email_address",
   "respond_agent_connection",
   "set_child_instructions",
+  ...OWNER_CARD_EVERY_MODE_TOOLS,
 ]);
 
 const READ_ONLY_CONNECTOR_PATTERN = /(^|[_-])(get|list|search|find|read)([_-]|$)/i;
@@ -760,7 +764,7 @@ export type AutoReviewJudgeDecision = "pass" | "ask" | "error";
 
 /**
  * The gate after rule resolution: the approval mode alone decides whether a call asks. A block
- * refuses in every mode. Never ask runs everything else without waiting (the spending limit still
+ * refuses in every mode, and an every-mode tool asks in every mode. Never ask runs everything else without waiting (the spending limit still
  * applies), except a call `steerable` says outside text could have asked for. A purchase or an
  * approval a person must give asks in Ask and Auto, and no allow rule or review passes it.
  * Otherwise an ask rule asks, and anything that would ask goes to the approval model in Auto,
@@ -771,6 +775,8 @@ export function planActionGate(input: {
   mode: ApprovalMode;
   /** Needs a person whatever the rules say (see toolRequiresExplicitApproval). */
   mandatory?: boolean;
+  /** Asks in every mode, Never ask included (see toolAsksInEveryMode). Only a block refuses it. */
+  everyMode?: boolean;
   /** Never ask refuses it: the owner did not start this run, or outside content entered it. */
   steerable?: boolean;
   consequential: boolean;
@@ -787,6 +793,7 @@ export function planActionGate(input: {
   purchase?: boolean;
 }): "ask" | "allow" | "judge" | "deny" {
   if (input.resolved.decision === "deny") return "deny";
+  if (input.everyMode) return "ask";
   if (input.mode === "never") return input.steerable ? "deny" : "allow";
   if (input.purchase || input.mandatory) return "ask";
   if (input.resolved.decision === "ask") return "ask";

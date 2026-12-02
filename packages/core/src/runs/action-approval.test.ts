@@ -28,6 +28,7 @@ import {
   resolveActionApprovalDetail,
   resolveActionApprovalForTools,
   savedContextWriteNeedsReview,
+  toolAsksInEveryMode,
   toolRequiresApproval,
   toolRequiresExplicitApproval,
   toolResultTaintsRun,
@@ -508,6 +509,17 @@ describe("planActionGate", () => {
       expect(gate(mode, { resolved: blocked, mandatory: true })).toBe("deny");
       expect(gate(mode, { resolved: blocked, consequential: false })).toBe("deny");
     }
+  });
+
+  it("asks for an every-mode tool in all three modes, past an allow rule, and still refuses a block", () => {
+    for (const mode of ["never", "auto", "ask"] as const) {
+      expect(gate(mode, { everyMode: true, mandatory: true })).toBe("ask");
+      expect(gate(mode, { everyMode: true, mandatory: true, resolved: allowed })).toBe("ask");
+      expect(gate(mode, { everyMode: true, mandatory: true, resolved: blocked })).toBe("deny");
+    }
+    // The control: a card the owner can otherwise pass, under the same inputs.
+    expect(gate("never", { mandatory: true })).toBe("allow");
+    expect(gate("ask", { resolved: allowed })).toBe("allow");
   });
 
   it("asks for a purchase in Auto and Ask, past an allow rule, and still refuses a block", () => {
@@ -1289,5 +1301,18 @@ describe("unattendedApprovalExpireAfterMs", () => {
     for (const raw of [undefined, "", "   ", "soon", "0", "-1000", "59999", "2592000001"]) {
       expect(unattendedApprovalExpireAfterMs(raw), String(raw)).toBe(30 * 60 * 1000);
     }
+  });
+});
+
+describe("toolAsksInEveryMode", () => {
+  it("covers the secret wiring tools, which also never offer Always allow", () => {
+    for (const name of ["set_child_webhook_secret", "wire_child_mcp_server"]) {
+      expect(toolAsksInEveryMode(name)).toBe(true);
+      expect(toolRequiresExplicitApproval(name)).toBe(true);
+      expect(
+        approvalRuleEffectChoices({ effect: "deny", matchKind: "tool", matchValue: name }),
+      ).not.toContain("always_allow");
+    }
+    expect(toolAsksInEveryMode("set_child_bot_model")).toBe(false);
   });
 });

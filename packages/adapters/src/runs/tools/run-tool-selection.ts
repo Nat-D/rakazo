@@ -137,6 +137,14 @@ export const SUBAGENT_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   "update_bot",
   "update_preferences",
   "feedback",
+  "set_child_webhook_secret",
+  "wire_child_mcp_server",
+]);
+
+/** Wire a value from a secret source into another bot: only where the owner is there to answer. */
+const SECRET_WIRING_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "set_child_webhook_secret",
+  "wire_child_mcp_server",
 ]);
 
 /** Cross-owner agent connections only exist for chat-linked bots, in turns that can talk. */
@@ -187,6 +195,8 @@ export function selectBuiltinToolsForRun(options: {
   /** Built-in names this bot turned off. Unknown names are ignored. */
   disabledBuiltinTools?: readonly string[];
   fleetManagement?: boolean;
+  /** The deployment declares secret sources (see SECRET_SOURCES_FILE). */
+  secretSources?: boolean;
   /** False when the Space has no other bot to message. */
   hasTeammates?: boolean;
   /** The bot belongs to a group other than the one this run is in. */
@@ -250,6 +260,11 @@ export function selectBuiltinToolsForRun(options: {
       (!FLEET_TOOL_NAMES_SET.has(tool.name) ||
         (Boolean(options.fleetManagement) &&
           (ownerStartedRun || approvalCardExpires(options.trigger)))) &&
+      // Narrower than the other fleet tools: never in a run nobody is watching.
+      (!SECRET_WIRING_TOOL_NAMES.has(tool.name) ||
+        (Boolean(options.secretSources) &&
+          ownerStartedRun &&
+          !approvalCardExpires(options.trigger))) &&
       (ownerStartedRun || (tool.name !== "update_preferences" && tool.name !== "feedback")) &&
       (options.paymentWalletEnabled || !PURCHASE_TOOL_NAMES.has(tool.name)) &&
       (options.mediaImagesEnabled || tool.name !== "generate_image") &&

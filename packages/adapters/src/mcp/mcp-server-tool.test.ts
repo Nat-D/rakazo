@@ -115,6 +115,34 @@ describe("addMcpServerFromTool", () => {
     );
     expect(result).toEqual({ error: "Put token in a header instead of the server URL" });
   });
+
+  it("refuses a credential value from a bot that manages other bots, and only from one", async () => {
+    const run = {
+      id: "run-1",
+      spaceId: "space-1",
+      userId: "user-1",
+      threadId: "t-1",
+      botId: "b-1",
+    };
+    const deps = (fleetManagement: boolean) =>
+      ({
+        prisma: { bot: { findUnique: vi.fn(async () => ({ fleetManagement })) } },
+        mcpAllowPrivateEndpoint: true,
+      }) as unknown as ExecutorDeps;
+    const server = { name: "Hub", transport: "streamable_http", endpoint: "http://localhost/mcp" };
+    for (const credential of [
+      { secret: "fake-token" },
+      { headers: { Authorization: "Bearer fake-token" } },
+    ]) {
+      expect(
+        await addMcpServerFromTool(deps(true), run, "b-1", { ...server, ...credential }, "e-1"),
+      ).toEqual({ error: expect.stringContaining("cannot pass credential values") });
+      // Without management the call goes on as before, here to the missing secret store.
+      expect(
+        await addMcpServerFromTool(deps(false), run, "b-1", { ...server, ...credential }, "e-1"),
+      ).toEqual({ error: "Secret storage is not available in this deployment." });
+    }
+  });
 });
 
 describe("removeMcpServerFromTool", () => {

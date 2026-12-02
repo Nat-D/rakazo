@@ -68,6 +68,8 @@ import { createRunExecutor as createExecutor } from "./executor.js";
 const createRunExecutor = (deps: Parameters<typeof createExecutor>[0]) =>
   createExecutor({ ...deps, prisma: withModelRoles(deps.prisma) });
 
+const SECRET_WIRING: readonly string[] = ["set_child_webhook_secret", "wire_child_mcp_server"];
+
 describe("bot tool permissions", () => {
   it("describes bounded cross-chat keyword fanout and authorized reads", () => {
     const tools = selectBuiltinToolsForRun({
@@ -635,7 +637,7 @@ describe("run tool selection", () => {
         .map((tool) => tool.name)
         .filter((name) => (FLEET_TOOL_NAMES as readonly string[]).includes(name))
         .sort();
-    const all = [...FLEET_TOOL_NAMES].sort();
+    const all = FLEET_TOOL_NAMES.filter((name) => !SECRET_WIRING.includes(name)).sort();
     expect(fleetTools("user", false)).toEqual([]);
     expect(fleetTools("bot_message", false)).toEqual([]);
     expect(fleetTools("user", true)).toEqual(all);
@@ -652,6 +654,30 @@ describe("run tool selection", () => {
     expect(fleetTools("user", true, false, ["list_fleet", "create_group"])).toEqual(
       all.filter((name) => name !== "list_fleet" && name !== "create_group"),
     );
+  });
+
+  it("offers secret wiring only with secret sources, on runs the owner started and is watching", () => {
+    const wiringTools = (trigger: string, secretSources: boolean, fleetManagement = true) =>
+      selectBuiltinToolsForRun({
+        graphicalToolsAllowed: false,
+        groupId: null,
+        trigger,
+        semanticMemoryEnabled: false,
+        messagingChannelRun: false,
+        fleetManagement,
+        secretSources,
+      })
+        .map((tool) => tool.name)
+        .filter((name) => (SECRET_WIRING as readonly string[]).includes(name))
+        .sort();
+    expect(wiringTools("user", false)).toEqual([]);
+    expect(wiringTools("user", true, false)).toEqual([]);
+    expect(wiringTools("user", true)).toEqual([...SECRET_WIRING].sort());
+    expect(wiringTools("messaging", true)).toEqual([...SECRET_WIRING].sort());
+    // A routine counts as the owner's, but nobody is there to answer its card.
+    for (const trigger of ["routine", "bot_message", "spawn", "tickets", "webhook", "helper"]) {
+      expect(wiringTools(trigger, true), trigger).toEqual([]);
+    }
   });
 
   it("offers end_call on a hang-up run so it can title the call", () => {
