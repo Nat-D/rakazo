@@ -1,7 +1,7 @@
 # Plan: let an admin bot wire another bot's MCP server and webhook secret by reference
 
 Status: proposal, for review as a plan. No code in this PR.
-Date: 2026-12-01
+Date: 2026-12-01, revised 2026-12-02 after review.
 Nothing here is live until the owner deploys.
 
 ## 1. Problem
@@ -10,279 +10,438 @@ Connecting a Rakazo Lead to the Claude Session Hub takes three steps today:
 
 1. Read the hub agent token and `.webhook-secret` on the hub host
    (`<hub-config-dir>/agent-tokens/<agent>` and `<agent>.webhook-secret`).
-2. Create an MCP server (e.g. `session-hub-thaitex-lead`, `https://hub.example.test:8443/mcp`,
+2. Create an MCP server (e.g. `session-hub-example-lead`, `https://hub.example.test:8443/mcp`,
    token as auth) and assign it to that Lead only.
 3. Set that Lead's webhook signing secret.
 
-the admin bot (the orchestrator bot) cannot do this alone, and an operator has to do steps 2 and 3, because:
+The admin bot (the orchestrator bot) cannot do this alone, and an operator has to do steps 2 and 3, because:
 
-- the admin bot's rule is that it never sees secret values, but `add_mcp_server` takes the token as a plain
-  `secret` / `headers` argument (`packages/adapters/src/mcp/mcp-server-tool.ts`, `parseMcpServerToolArgs`).
+- The admin bot's rule is that it never sees secret values, but `add_mcp_server` takes the token as a plain
+  `secret` / `headers` argument (`parseMcpServerToolArgs` in `packages/adapters/src/mcp/mcp-server-tool.ts`).
   The value would sit in tool args, the transcript and the model context.
 - `request_secret` only accepts a value a human types into a masked card (`docs/bot-secrets.md`).
-- `add_mcp_server` has only `assign_to_self` (`assignToSelf`), so a new server can go only to the caller.
-  `BotMcpServer` rows (unique on `botId, serverId`) exist, but no tool writes one for another bot.
-- No tool sets another bot's webhook secret. The API has `bots.rotateWebhookSecret` (the server generates
-  the value) and `bots.revealWebhookSecret` (`packages/contracts/src/bots/bots-rpc.ts`), both UI-only.
-  `update_bot` with `bot_id` covers name, description, color, notifications and computer only.
-- Every `add_mcp_server` call raises an approval card for the owner.
+- `add_mcp_server` can assign only to the caller (`assignToSelf`). `BotMcpServer` rows (unique on
+  `botId, serverId`) exist, but no tool writes one for another bot.
+- No tool sets another bot's webhook secret. The API has `bots.rotateWebhookSecret` (the server
+  generates the value) and `bots.revealWebhookSecret` (`packages/contracts/src/bots/bots-rpc.ts`), both
+  UI-only.
 
-Goal: the admin bot does steps 2 and 3 for a Lead it manages, taking the values from a reference, so no secret
-value is ever in the bot's context, tool args, logs or transcripts. the owner still approves.
+How `add_mcp_server` behaves today (`addMcpServerFromTool`, `mcp-server-tool.ts:129-262`), since the plan
+changes it:
+
+- During the tool call, with no prior approval, it writes the credential (`secretStore.put`, then a
+  `Secret` row of kind `mcp`) and creates the `McpServer` row (owned by the run's user, `enabled: true`).
+- Only when `assign_to_self` is set does it post an `mcp_approval` "connect" card in the run's thread,
+  in the same transaction. With `assign_to_self: false` there is no card at all.
+- Approving the card calls `approveMcpAssignment` (`apps/api/src/routes/mcp.ts:64-115`), which writes a
+  `BotMcpServer` row for the bot the card belongs to, i.e. the caller.
+
+Goal: the admin bot does steps 2 and 3 for a Lead it manages, taking the values from a reference, so no
+secret value is ever in the bot's context, tool args, logs or transcripts, and nothing is written before
+the owner approves.
 
 ## 2. Existing pieces (and what each does not do)
 
 | Tool / API | Covers | Gap |
 |---|---|---|
-| `update_bot` (+`bot_id`) | profile, color, notifications, computer of a child | no MCP, no webhook secret |
-| `set_child_instructions` | child instructions; always a card, no "Always allow" | pattern to copy for approval |
-| `set_child_bot_model` | child model/thinking; always a card | same |
+| `update_bot` (+`bot_id`) | another bot's name, description, color, notifications; with a card, its settings including team vs dedicated computer (`child-bot-settings.ts:66-69,142-145`) | no MCP, no webhook secret. `docs/fleet-management.md:39-41,75` says it cannot change another bot's computer, which no longer matches the code; this plan does not rely on either |
+| `set_child_instructions`, `set_child_bot_model` | child instructions / model; always a card through `prepareFleetRequest` (`run-tool-request.ts`) | pattern to copy for approval |
+| `prepareChildBotUpdate` (`child-bot-settings.ts:56`) | checks a child update before the pause and stores the canonical request that replay applies | pattern to copy: the card is what runs |
 | `request_secret` | human-typed masked value into the vault | no value-from-reference path |
 | `secret_request` | bot asks the backend to inject a vault credential into an HTTP call | HTTP only; never reaches MCP config or the webhook secret |
-| `add_mcp_server` | create + optional assign to self | value as arg; self only |
-| `list_fleet` | which bots exist, which the caller created | none |
-| "Manage other bots" bot setting | gate for fleet tools; re-checked per call; user-started runs only | no per-target scoping |
+| `add_mcp_server` | create, plus optional self-assignment card | value as arg; writes before approval; self only |
+| `storeBotWebhookKey` (`routine-triggers.ts:202`) | generates 32 random bytes, stores them, swaps `Bot.webhookSecretId` under `FOR UPDATE`, deletes the old row | takes no chosen value |
+| `list_fleet` | which bots exist; "created by you" flag from `createdByWhere` (direct `parentBotId`) | none |
+| "Manage other bots" bot setting | gate for fleet tools; on by default; re-checked per call; user-started runs only | target scope is the whole Space (`managedBotsWhere`) |
 
-`docs/fleet-management.md` says management tools must not "read, request or change secrets", and refuses
-credentials in instructions and profile fields. This plan is a deliberate, narrow exception: it changes
-secrets by reference, and never reads them.
+`docs/fleet-management.md` says management tools must not "read, request or change secrets". This plan
+is a deliberate, narrow exception: it changes secrets by reference and never returns them.
 
 ## 3. Approach
 
-Three small additions plus one shared mechanism. The bot passes **names, never values**.
+The bot passes **names, never values**. The backend reads the value from an owner-registered source,
+shows the owner a card, and writes only after approval.
 
-### 3.1 Secret references (the shared mechanism)
+### 3.1 Secret sources and references
 
-A reference is `{ source, key }`, resolved server-side at execution time, after approval, inside the
-backend. The model sees the reference name, a length and a fingerprint, never the value.
+A reference is `{ source, key }`. `source` names an owner-registered **secret source**; `key` is a file
+name under that source.
 
-- `source` is a **named secret source registered by the owner** (in settings or deployment config), not a
-  bot-supplied host or path. Each source declares:
-  - `kind`: `ssh_file` (a host the deployment can reach over SSH/tailnet) or `store` (Infisical, already
-    supported, `docs/infisical-secrets.md`).
-  - for `ssh_file`: host, user, a pinned host key, a path **prefix** (e.g.
-    `<hub-config-dir>/`), and a read-only key held in the existing encrypted secret store.
-  - `allowedUses`: any of `mcp_credential`, `webhook_secret`.
-  - for `mcp_credential`: the allowed destination origins (e.g.
-    `https://hub.example.test:8443`).
-  - which managing bots may use it, and optionally an explicit list of target bots (see 3.4).
-- `key` is a path relative to the prefix (`agent-tokens/thaitex-lead`,
-  `agent-tokens/thaitex-lead.webhook-secret`), validated: no `..`, no absolute path, no symlink escape
-  (`realpath` on the remote, re-checked against the prefix), at most 16 KiB (the existing secret limit),
-  one trailing newline trimmed.
-- Resolution happens in the executor worker, never in the run's shell and never through the bot's
-  computer. The value is registered with the run's secret filter (`redactSecrets`) immediately, held in
-  memory only for the call, then dropped. Errors are generic ("could not read reference") plus a coded
-  reason; remote stderr is not forwarded.
+**Ownership.** Every source belongs to exactly one (Space, user) pair, the owner. Only runs started by
+that user, in that Space, can use it. Other members of a shared Space can neither see nor use it, and a
+source is never deployment-wide. In phase 1 sources come from deployment config (3.8), so only whoever
+controls the deployment can create one, and each entry names its owning user and Space. A later
+settings page would let a user create sources for themselves only; no one creates a source for another
+member.
 
-Why a registry and not "any path the bot names": a bot that can name any path and any endpoint could read
-an unrelated file, set it as the header of an MCP server it points at its own endpoint, and exfiltrate it.
-The registry binds source, allowed use and allowed destination, so the worst a bot can do is what the owner
-already allowed.
+Each source declares:
 
-### 3.2 Tools
+- `kind`: `ssh_file` in phase 1. `store` (Infisical, `docs/infisical-secrets.md`) is phase 2.
+- For `ssh_file`: host, port, user, a pinned host key, and the path of the private key file (3.6).
+- `allowedUses`: any of `mcp_credential`, `webhook_secret`.
+- For `mcp_credential`: the allowed destination origins (e.g. `https://hub.example.test:8443`).
+- `allowedBots`: the managing bots that may use it. **Empty by default: a new source allows no bot.**
+- `allowedTargets`: optional explicit target bot ids (3.4).
 
-1. **`add_mcp_server` (extended).** New optional args:
-   - `assign_to_bot_id`: assign to a managed bot instead of self (`assign_to_self` stays; the two are
-     exclusive and the default is unchanged).
-   - `secret_ref` and `header_refs` (e.g. `{ "Authorization": { source, key, prefix: "Bearer " } }`) as
-     alternatives to `secret` / `headers`. A literal and a ref for the same slot is refused. The tool
-     description tells bots to prefer refs.
-2. **`assign_mcp_server`** (new, tiny): `{ server_id, bot_id, action: "assign" | "unassign" }` for
-   reassigning an existing server. It writes or removes a `BotMcpServer` row only and never touches the
-   server's credential.
-3. **`set_child_webhook_secret`** (new): `{ bot_id, secret_ref }`. Stores the value as the bot's webhook
-   secret (`Secret` kind `webhook`, `Bot.webhookSecretId`), replacing the previous one in one transaction
-   (same lock-and-replace shape as `child-bots.ts`). Setting a **chosen** value is new: today the server
-   only generates one (`rotateWebhookSecret`). We add a repository function that takes a value and reuses
-   the existing encryption and the `kind: "webhook"` row. The result is `{ configured: true, length,
-   fingerprint }` only.
-4. **`verify_secret_ref`** (new, read-only): `{ ref, against: { bot_webhook: bot_id } | { mcp_server:
-   server_id } }` returns `{ match, length, fingerprint }`. The comparison is server-side and
-   constant-time. It is used after a set, and later to detect drift (the hub rotated the file and Rakazo
-   was not updated).
+`key` validation: a single relative name or `dir/name` from `[A-Za-z0-9._-]`, no `..`, no absolute path,
+no NUL. The SFTP server's chroot bounds what can be read (3.6), so the client does no `realpath` check.
 
-All four are **management tools**: gated by "Manage other bots", re-checked per call, available only to
-runs the user started, and not given to subagents (existing rules in `docs/fleet-management.md`).
-`add_mcp_server` keeps its current behaviour when none of the new arguments is used.
+### 3.2 Two reads, stated exactly
 
-### 3.3 Verifying a match without revealing the value
+Each wiring reads the value **twice at most, and never more**:
 
-- **Match**: `verify_secret_ref` returns a boolean from a server-side constant-time comparison. This is
-  the primary check.
-- **Length**: always returned. It also catches the usual mistake, a stray trailing newline.
-- **Fingerprint**: the first 8 hex characters of `SHA-256(value)`, returned only for values of at least
-  24 bytes, where an 8-hex prefix reveals nothing useful about a high-entropy token. Shorter values
-  return match and length only. the owner can reproduce it on the hub host (`sha256sum <file> | cut -c1-8`) and
-  compare it with the approval card. A keyed fingerprint is rejected because the owner could not reproduce it
-  by hand.
-- Length and fingerprint appear on the approval card and in the audit event.
+1. **Preview read**, when the tool call is prepared, **before** the pause. It computes `length` and
+   `fingerprint` for the card and the tool result, then drops the value. Nothing is written. It is
+   audited as `secret_source.read` with `phase: "preview"`.
+2. **Apply read**, once, after the owner approves. That one value is used for both the comparison with
+   the card's fingerprint and the write: no second read, so nothing can change between the check and
+   the write. If the fingerprint differs from the card's, nothing is written and the bot must ask again.
+   Audited with `phase: "apply"`. The same rule holds for the webhook secret and the MCP credential.
+
+A bot that keeps calling and getting denied causes preview reads only. Limits: at most one pending card
+per (caller, target, slot) (a new call while one is pending is refused); at most 10 preview reads per
+caller bot per hour and 30 per owner per day (refused with `rate_limit.hit`), counted from the
+`secret_source.read` events themselves (indexed on type and time), so no new table. Every read is audited,
+so repeated reads are visible.
+
+Both reads run in the API/worker process, never in the run's shell and never through the bot's computer.
+The value is added to the run's secret filter (`redactSecrets`) as soon as it is read, kept in memory for
+the call only, then dropped. Errors are generic ("could not read reference") plus a coded reason; remote
+stderr is never forwarded.
+
+### 3.3 Value rules and the inbound check
+
+- **Minimum strength, both uses.** Refuse values shorter than 32 bytes after trimming one trailing
+  newline, values with whitespace or non-printable bytes, and values with fewer than 16 distinct bytes.
+  Today's generated key is 32 random bytes as base64url (`routine-triggers.ts:215`). A chosen webhook
+  secret is also accepted as a bearer token (`hasValidBearerToken`, `apps/api/src/webhooks/webhook.ts:73`),
+  so a weak one would also be a weak password. Maximum 16 KiB (the existing secret limit).
+- **The inbound check takes the stored value as is.** The URL carries only the bot id
+  (`botInboundPath`, `/api/v1/bots/<id>/webhook`), never the key. A delivery passes with either
+  `Authorization: Bearer <value>` (whole-string, constant-time compare) or a `webhook-id` /
+  `webhook-timestamp` / `webhook-signature` (or `svix-*`) signature: HMAC-SHA256 keyed with the stored
+  string's UTF-8 bytes, `v1,<base64>` entries, 5-minute tolerance (`webhook-signature.ts:18-41`). A
+  `whsec_` prefix is not stripped or base64-decoded. So an operator-chosen value works only if the hub
+  signs with the file's raw string the same way (open question 6). The test lane checks this.
+- **Replacing a secret with deliveries in flight.** A delivery verified before the swap commits still
+  runs. After the commit, `loadWebhookSecret` reloads and re-checks `Bot.webhookSecretId`
+  (`webhook-inbound.ts:202-215`), so deliveries signed with the old value get 401 at once. There is no
+  grace period. The same key also signs the bot's Git deliveries (`storeBotWebhookKey` doc comment), so
+  those switch at the same moment. Because the new value is the hub's current one, the swap ends a
+  mismatch rather than starting one. Any delivery the hub sent between its own rotation and this swap
+  was already failing.
 
 ### 3.4 Permission model
 
 A bot may use these tools on a target only if all of these hold:
 
 1. "Manage other bots" is on for the caller (the existing switch, checked per call).
-2. The target is in the caller's **management scope**. v1: bots the caller created (the "created by"
-   marker from `list_fleet`), **or** bots the owner listed in the source's `managedTargets`. the admin bot over its child
-   Leads is the first case; hand-made Leads are the second.
-3. The source allows the caller, the use, and (for MCP) the endpoint origin.
-4. The target is in the same space and account as the run (existing rule; nothing cross-space).
-5. The run was started by the user. In a run that has received a messaging-channel or webhook message,
-   every change needs approval for the rest of the run and "Always allow" is ignored (existing rule).
+2. The run was started by the user (existing rule). In a run that has received a messaging-channel or
+   webhook message, every change needs approval and "Always allow" is ignored (existing rule; here
+   every change needs a card anyway).
+3. The run's user is the source's owner, **and the target bot's user** (`Bot.userId`). This matches
+   today's rules: only the creator can issue a webhook secret (`apps/api/src/routes/bots.ts:610-611`),
+   and inbound refuses a secret whose `userId` is not the bot's (`webhook-inbound.ts:192-196`).
+4. The target is in the caller's **secret-wiring scope**, which is **new and narrower** than fleet
+   management. Fleet tools reach every active bot in the Space, whoever created it
+   (`docs/fleet-management.md:4-5`, `managedBotsWhere`). Here the target must be either a bot the caller
+   created **directly** (`parentBotId = caller`, as `createdByWhere` and `list_fleet` use; not
+   grandchildren), or listed in the source's `allowedTargets`. Because "Manage other bots" is on by default,
+   including for bots created by bots, transitive scope would let any descendant reach the whole subtree.
+   Direct-only stops that.
+5. The source lists the caller in `allowedBots`, allows the use, and (for MCP) the endpoint's origin.
+6. The target is in the run's Space and not archived; it is not the caller (a bot cannot set its own
+   webhook secret; that stays a UI action).
 
-There is no tool that returns a value, and a bot cannot set its own webhook secret (that stays a UI
-action).
+There is no tool that returns a value.
 
-### 3.5 Approvals
+### 3.5 Tools
 
-v1: **a card every time, allow/deny only, no "Always allow", not skipped by auto-review**, as for
-`set_child_instructions`. The card shows, resolved before the pause:
+All are management tools: gated as in 3.4, not given to subagents. Each change goes through the fleet
+approval path (`isFleetApprovalTool` / `prepareFleetRequest` in `run-tool-request.ts`), like
+`set_child_instructions`.
 
-- MCP: name, slug, transport, endpoint, target bot, the header or secret **name** (not value), source and
-  key, length and fingerprint. The stored request is what replay applies (the principle of
-  `prepareChildBotUpdate`), so the card is exactly what runs.
-- Webhook: target bot, source and key, length, fingerprint, and whether it replaces an existing secret.
-- If the value at the reference changes while the card waits, approving does not apply it: the
-  fingerprint is re-read at execution and compared with the card's, and the bot must ask again.
+1. **`add_mcp_server` with refs (phase 1).** New optional args: `assign_to_bot_id`, `secret_ref`, and
+   `header_refs` (`{ "Authorization": { source, key, prefix: "Bearer " } }`). Rules:
+   - A ref call **must** give `assign_to_bot_id`, and must not give `assign_to_self`, literal `secret` or
+     `headers`. Literal calls keep today's behaviour unchanged.
+   - Prepare (before the pause): parse args; run `assertSafeRemoteUrl` and
+     `assertNoMcpEndpointCredential`; check the origin against the source; check name/slug collisions;
+     run the preview read; store the canonical request (name, slug, transport, endpoint, target, slot
+     name, source, key, length, fingerprint). **No `Secret`, `McpServer` or `BotMcpServer` row is
+     written before approval.**
+   - Apply (after Allow): one apply read, compare fingerprints, `secretStore.put`, then **one
+     transaction** creating the `Secret` (kind `mcp`), the `McpServer` (owned by the run's user) and the
+     `BotMcpServer` row for the target only (3.7).
+   - **No `mcp_approval` card is posted** on this path. The fleet card in the caller's thread is the only
+     card. The caller (the admin bot) is never assigned the server. Today the `mcp_approval` card would
+     assign to the caller, which is exactly wrong here. Since OAuth servers are out of scope, no connect
+     step remains after apply.
+   - Which credential field the ref fills: `secret_ref` goes to `secret` in the
+     `buildMcpCredentialBlob` JSON (sent as `Authorization: Bearer <secret>` unless it already starts with
+     `Bearer `, `mcp-connector.ts:1392`); `header_refs` go to `headers[<name>]` as `prefix + value`.
+   - The tailnet endpoint: `assertSafeRemoteUrl` (`remote-mcp.ts:623`) refuses private and
+     tailnet-internal hosts unless `mcpAllowPrivateEndpoint` (`MCP_ALLOW_PRIVATE_ENDPOINT`) is on.
+     A source's allowed origins **do not** relax it. The flag is a deployment prerequisite for a tailnet
+     hub, and it applies to every MCP server on the deployment (open question 2).
+2. **`set_child_webhook_secret` (phase 1):** `{ bot_id, secret_ref }`. Apply passes the apply-read value
+   to **`storeBotWebhookKey`** (`routine-triggers.ts:202`), extended with an optional chosen `value`
+   (otherwise it generates 32 random bytes as today), with `replace: true`. It keeps the existing
+   `FOR UPDATE` lock, the swap of `Bot.webhookSecretId`, the delete of the previous row, and the
+   write-ahead cleanup of a stored-but-unsaved entry. The result is `{ configured: true, length,
+   fingerprint }` only.
+3. **`assign_mcp_server` (phase 2):** `{ server_id, bot_id, action: "assign" | "unassign" }`. Today any
+   bot in the Space can be given a member's own servers (`apps/api/src/routes/mcp.ts:128`), so an
+   unrestricted tool would let the admin bot hand the owner's mail or code-host servers to a Lead.
+   Limits: only servers created through a source (a new nullable `McpServer.sourceName` column, set by
+   ref-based `add_mcp_server`) whose source still lists the caller in `allowedBots` and allows the
+   target. Target scope as in 3.4. Always a card showing server name, endpoint origin, source and target.
+   It never touches the credential.
+4. **`verify_secret_ref` (phase 2):** `{ ref, against: { bot_webhook: bot_id } | { mcp_server:
+   server_id } }` returns `{ match, length }`. It compares the ref's value against the bot's webhook secret
+   or, for MCP, the slot the server was created from (`secret` or `headers[<name>]` after prefix,
+   recorded on the server row with `sourceName`). Comparison is constant-time and server-side. It is a read,
+   so it needs no card, but it is a value oracle unless limited. Only refs from a source that allows the
+   caller and that use, only targets in scope, only servers created through that same source, at most
+   10 calls per caller bot per hour, and each one audited as `secret_source.read` with
+   `phase: "verify"` and the match outcome.
 
-Standing approval: only the owner can grant it, as an optional per-source rule: allow
-`<source> -> set_child_webhook_secret / add_mcp_server` for these target bots and this origin only, with a
-daily cap and an expiry. It does **not** cover new sources, widened origins, targets outside scope, or
-runs that have received channel or webhook messages. This is phase 3; v1 needs none, because wiring a
-Lead is rare and a card is cheap. It never changes how approvals work for people: a bot cannot click
-Allow as the owner.
+### 3.6 The `ssh_file` transport
 
-### 3.6 Audit logging
+- **Client:** the `ssh2` npm package (pure JavaScript, maintained, has an SFTP client and a host-key
+  verifier hook). It is loaded with dynamic `import()` only when an `ssh_file` source is configured, so
+  worker images need no `openssh-client` and nothing new in `infra/compose/Dockerfile`. No `ssh` binary
+  is spawned. The repo has no SSH client today, so this is a new dependency (open question 1).
+- **No shell anywhere:** reads use the SFTP subsystem only (`open`, `fstat`, `read`), never `exec`. On the
+  hub host the account is limited with `Match User <reader>` → `ForceCommand internal-sftp -R`,
+  `ChrootDirectory` at a root-owned directory that holds only (a read-only bind mount of) the token
+  directory, and no TTY or forwarding. The chroot, not a client `realpath`, bounds symlinks, so there is no
+  check-then-read race. The client refuses non-regular files and sizes over the cap (by `fstat` on the open
+  handle).
+- **Host key:** pinned per source (SHA-256 fingerprint). A mismatch refuses the read with no
+  trust-on-first-use or automatic update. It is audited with `outcome: "host_key_mismatch"`, and the owner
+  updates the pin in config after checking the change.
+- **Key and rotation:** a dedicated ed25519 key per source, generated by the owner. Phase 1 reads it from
+  a file named in deployment config, readable only by the API/worker user. The owner rotates it: add the
+  new public key on the hub, switch the config path, restart, remove the old key. Rotation is manual and
+  documented, with no automatic expiry.
+- **Isolation from other tools:** the key is not a vault item (`agentSecrets`), not a command variable,
+  never mounted into or sent to a bot computer, and never reachable through `secret_request` or
+  `request_secret`. Only the resolver module reads it.
+- **Limits:** 10 s connect-and-read timeout, 16 KiB cap, one connection per read, closed after.
 
-Using the existing audit log, which already excludes tool arguments and values:
+Alternative (open question 2): the hub serves these files over an authenticated HTTPS endpoint on the
+tailnet (Tailscale Serve). That would need a new `http_file` kind, a bearer token for the reader (itself
+a secret to manage) and the private-endpoint flag. It is not chosen for phase 1 because SFTP with
+`ForceCommand` needs no new hub service.
 
-- `credential.created` / `credential.changed` for the MCP credential and the webhook secret: actor is the
-  bot, target is the secret or server id, metadata `{ source, key, length, fingerprint, targetBotId,
-  via: "ref" }`.
-- New `bot.mcp_server.assigned` / `.unassigned` (server id, target bot, actor, approver).
-- `approval.decided` as today.
-- `tool.call` for `verify_secret_ref` with `{ outcome, match }`.
-- New `secret_source.read` for each resolution (source, key, outcome, bytes), so reads can be matched with
-  the owner's host logs.
-- Rule denials (target out of scope, wrong origin, source not allowed) are `tool.call` with
-  `outcome: denied` and a reason code.
+### 3.7 Failure handling
+
+- **All or nothing.** MCP apply writes the three rows in one transaction. The `secretStore.put` before it
+  is covered by the store's existing write-ahead cleanup if the transaction fails. The webhook apply is
+  one `storeBotWebhookKey` transaction.
+- **Idempotent retry.** If apply finds a server of the run's user with the same slug and endpoint,
+  already assigned to the target, whose stored slot equals the apply-read value, it returns success
+  without writing. Phase 1 needs no new column for this. Any other collision is refused, and nothing is replaced. If the target's
+  current webhook secret equals the apply-read value, `set_child_webhook_secret` returns success without
+  rotating.
+- **Two tools, two cards.** Wiring a Lead is two calls. If one succeeds and the other is denied or fails,
+  the state is visible on the Lead and each call can be retried on its own.
+- **Source removed or narrowed while a card is pending.** Apply re-resolves the source by name from
+  current config. If the source is missing, or no longer allows the caller, use, origin or target, apply
+  writes nothing, marks the card failed with a generic reason, and audits `secret_ref.refused`.
+
+### 3.8 Configuration, kill switch and rollback
+
+- Phase 1 sources come from a JSON file named by `SECRET_SOURCES_FILE`, read by the API and worker at
+  start, with schema validation; an invalid file disables the feature and logs why. No settings page in
+  phase 1.
+- **Kill switch:** without the variable, the ref arguments and new tools are not offered and any
+  ref call is refused. Pending ref cards fail at apply (3.7). Unset and restart to turn it off.
+- **Rollback:** phase 1 adds no table or column. Rows it created are ordinary `Secret`, `McpServer`
+  and `BotMcpServer` rows the owner manages in the UI, so reverting the code leaves working servers and
+  secrets behind. Phase 2's `McpServer.sourceName` is an additive nullable column.
+
+### 3.9 Approvals
+
+Every change gets **a card every time, allow/deny only, with no "Always allow" and no auto-review skip**,
+as for `set_child_instructions`. The card is posted in the caller's thread and resolved before the pause:
+
+- MCP: name, slug, transport, endpoint (origin highlighted), target bot name, the header or `secret` slot
+  **name**, source and key, length, fingerprint. The stored canonical request is what apply runs.
+- Webhook: target bot name, source and key, length, fingerprint, and whether it replaces an existing
+  secret.
+- Fingerprint: the first 8 hex characters of `SHA-256(value)`. All accepted values are at least 32 bytes
+  (3.3), so there is no short-value case. The owner can reproduce it on the hub host
+  (`sha256sum <file> | cut -c1-8`; the file's trailing newline must be trimmed first, which the card notes).
+
+Standing approval (phase 3, optional): owner-only per-source rules with a daily cap and an expiry. These
+never cover new sources, widened origins, targets out of scope, or runs that received outside content. A
+bot never approves as the owner.
+
+### 3.10 Audit logging
+
+Uses the existing security event log (`security_events`; `type` is a string column, so no migration).
+
+- **Contract change:** add `secret_source.read`, `secret_ref.refused`, `bot.mcp_server.assigned`,
+  `bot.mcp_server.unassigned` to `SECURITY_EVENT_TYPES` (`packages/contracts/src/account/security-events.ts:4-39`).
+  There is no `tool.call` type and this plan does not add one.
+- **Where they are recorded:** tool-originated events call `recordSecurityEvent` from adapters directly,
+  as `approval.decided` does (`packages/db/src/threads/thread-ask.ts:599`). They do not go through the RPC
+  procedure map in `apps/api/src/auth/security-audit.ts`, which only covers user-called procedures.
+- **Acting bot:** metadata is flat and has no actor-bot field. `userId` and `spaceId` are the run's user
+  and Space, and metadata carries `actorBotId`, `runId`, `targetBotId`. Metadata keys must avoid the
+  content-key filter (`CONTENT_KEY`, `packages/db/src/account/security-events.ts:55`, which drops keys
+  containing e.g. `secret` or `token`), with at most 16 keys. So the names are `sourceName`, `refKey`,
+  `slotName`, `length`, `fingerprint`, `phase`, `outcome`, `reason`, `serverId`.
+- Events:
+  - `secret_source.read`: every preview, apply and verify read (outcome, reason code, bytes), to match the
+    owner's host logs.
+  - `credential.created` (`kind: "mcp"`) and `credential.changed` (`kind: "webhook"`) on apply, with
+    `via: "ref"`.
+  - `bot.mcp_server.assigned` / `.unassigned` when a `BotMcpServer` row is written or removed by a tool.
+  - `secret_ref.refused`: rule denials (scope, origin, source, strength, rate limit, source gone).
+  - `approval.decided`, unchanged.
 
 ## 4. Alternatives rejected
 
 | Alternative | Why not |
 |---|---|
-| `add_mcp_server` takes any file or SSH path from the bot | Exfiltration: the bot picks both the path and the destination. The registry (3.1) removes both choices. |
-| the admin bot reads the files with its computer's shell and passes the value as an arg | The value enters context and transcripts, which is what we must avoid. |
-| Give the admin bot a command variable and script it | Command variables are readable by the bot's shell (stated in `bot-secrets.md`), and no API sets the webhook secret anyway. |
-| Extend `request_secret` to accept a ref | `request_secret` makes a vault item usable only over HTTP by `secret_request`; MCP credentials and webhook secrets live elsewhere. |
-| Add these fields to `update_bot` | `update_bot` is low-risk by design and needs no card by default; mixing would weaken that. Separate tools can always require a card. |
+| `add_mcp_server` takes any file or SSH path from the bot | Exfiltration: the bot picks both the path and the destination. The registry removes both choices. |
+| The admin bot reads the files with its computer's shell and passes the value as an arg | The value enters context and transcripts. |
+| Give the admin bot a command variable and script it | Command variables are readable by the bot's shell (`docs/bot-secrets.md`), and no API sets a chosen webhook secret anyway. |
+| Extend `request_secret` to accept a ref | Vault items are injected into HTTP calls by `secret_request`; MCP credentials and webhook secrets live elsewhere. |
+| Add these fields to `update_bot` | Its profile edits need no card; separate tools always require one. |
 | Let the bot generate the secret (`rotateWebhookSecret`) | The hub already holds its secret; Rakazo must be set to that value. |
+| SSH `exec` of `cat` with argv quoting | The remote login shell parses the joined command, so quoting is not a boundary; SFTP with `ForceCommand internal-sftp` has no shell. |
+| Spawn the system `ssh`/`sftp` binary | Needs `openssh-client` in every worker image and parsing its output; `ssh2` does the same in-process. |
+| Hub serves files over a tailnet HTTPS endpoint | Viable (3.6); needs a new hub service and another bearer token. Not phase 1. |
 | One hub-specific `connect_hub_agent` tool | The ref mechanism covers it and other services. |
 | Keep an operator doing steps 2 and 3 | Works, but keeps a human copy-pasting secrets. |
 
 ## 5. Steps (smallest change first)
 
-Phase 1, the smallest useful slice: webhook secret and MCP by ref for `ssh_file` sources, a card every
-time.
+Phase 1: webhook secret and MCP-by-ref for `ssh_file` sources, deployment config, a card every time.
+No migration and no settings page.
 
-1. Contracts: `SecretRef`, `SecretSource` and the tool argument schemas (`packages/contracts`).
-2. DB: a `SecretSource` table (name, kind, config JSON, encrypted credential id, allowed uses, origins,
-   managed targets, allowed bots). `BotMcpServer` already exists. Additive migration only; the owner applies it
-   on deploy, never from a session.
-3. Core: resolver interface (`resolve(ref, ctx) -> { value, length, fingerprint }`), path validation,
-   fingerprint helper, constant-time compare.
-4. Adapters: the `ssh_file` resolver (pinned host key, read-only, 10 s timeout, size cap, argument
-   vector with no shell interpolation, remote `realpath` check); one permission function shared by all
-   four tools; the tools wired through the existing fleet-tool and approval code (`fleet-tools.ts`,
-   `child-bot-settings.ts`, `approval-ask.ts`), with the `add_mcp_server` extension sharing
-   `addMcpServerFromTool`.
-5. DB repo: `setWebhookSecretValue(botId, value)` beside the rotate path.
-6. Web settings: a "Secret sources" page for the owner to create, edit and delete sources; the only value input
-   is the SSH key (masked, write-only).
-7. Docs: `docs/fleet-management.md`, `docs/bot-secrets.md`, `docs/self-host-audit-log.md`; amend the
-   "cannot touch secrets" line to describe this exception.
+1. Contracts: `SecretRef`, `SecretSourceConfig` schema, tool argument schemas; the four new
+   `SECURITY_EVENT_TYPES` (`packages/contracts/src/account/security-events.ts`).
+2. Core: key validation, value-strength check, fingerprint helper, constant-time compare.
+3. Adapters: `SECRET_SOURCES_FILE` loading; the `ssh_file` resolver on `ssh2` SFTP (dynamic import,
+   pinned host key, timeout, size cap); one permission function (3.4) shared by both tools; preview/apply
+   wiring through `prepareFleetRequest` and the fleet card; `add_mcp_server` ref path beside
+   `addMcpServerFromTool` (no write before approval, one transaction, no `mcp_approval` card);
+   `storeBotWebhookKey` gains an optional chosen value; audit events (3.10); rate limits (3.2).
+4. Docs: `docs/fleet-management.md` (the exception, the narrower scope, and the existing computer
+   mismatch noted in section 2), `docs/bot-secrets.md`, `docs/self-host-audit-log.md`, and a self-host
+   note on the hub-side `sshd` `Match` block.
 
-Phase 2: the `store` (Infisical) resolver; `verify_secret_ref` drift checks from a routine.
-Phase 3: optional standing-approval rules on sources (3.5).
+Phase 2: `assign_mcp_server` and `verify_secret_ref` with the additive `McpServer.sourceName` column;
+the `store` (Infisical) resolver; a settings page for a user's own sources.
+Phase 3: optional standing-approval rules on sources (3.9).
 
 ## 6. Risks and containment
 
-1. **Value leaks into context or logs.** Resolution only after approval and only in the executor; the
-   value is in the secret filter before use; arguments hold only refs; errors are generic; the audit log
-   excludes values. A sentinel leak test (section 7) enforces it.
-2. **A token is sent to an attacker's endpoint.** The source binds allowed origins; the endpoint is
-   re-checked with the existing `assertSafeRemoteUrl` / `assertNoMcpEndpointCredential`; the origin is on
-   the card.
-3. **Path traversal or symlink escape on the host.** Relative keys only, no `..`, remote `realpath` under
-   the prefix, size cap, and a dedicated read-only account (open question 2).
-4. **A prompt-injected bot wires the wrong thing.** Management tools stay unavailable to non-user runs; a
-   card is required for the rest of any run that received outside content; the owner sees target, endpoint and
-   fingerprint.
-5. **Confused deputy, wrong target.** Scope rule 3.4; target name and id on the card; "Always allow"
-   never offered.
-6. **Reference changes between card and run.** The fingerprint is re-checked at execution; a mismatch
-   aborts.
-7. **A new secret-reading capability in the backend.** Reads only from sources the owner registered; the SSH
-   credential never reaches the model; every read is audited; unavailable when `secretStore` is not
-   configured (same check as `add_mcp_server`).
-8. **Weak fingerprint for short secrets.** Not returned below 24 bytes.
-9. **Approval fatigue.** Narrow, expiring phase 3 rules.
-10. **Deploy.** The live VM tracks upstream `main`; nothing here is live until the owner updates that checkout
-    and restarts the service.
+1. **Value leaks into context or logs.** There are two reads (3.2): the preview read happens before
+   approval and exposes only length and fingerprint, and the apply read happens after it. Both run
+   in-process and are filtered at once. Arguments hold only refs, errors are generic, and audit holds
+   no values. Preview reads by a bot that calls repeatedly and is denied are rate-limited and audited.
+   The leak test (section 7) covers both reads and denied cards.
+2. **A token is sent to an attacker's endpoint.** The source binds origins. `assertSafeRemoteUrl` and
+   `assertNoMcpEndpointCredential` still apply, and the origin is on the card.
+3. **Path escape on the host.** SFTP-only account in a chroot holding only the token directory; no shell.
+4. **Prompt-injected bot wires the wrong thing.** User-started runs only; a card every time; target,
+   endpoint and fingerprint on the card.
+5. **Confused deputy.** Direct-children or listed targets only, same user as the run, never self.
+   `assign_mcp_server` is limited to source-created servers (phase 2).
+6. **Value changes between card and apply.** One apply read, compared then written; a mismatch aborts.
+7. **A new secret-reading capability in the backend.** Only owner-registered sources; sources allow no bot
+   by default; the SSH key is never reachable by bots; every read is audited; kill switch (3.8).
+8. **Weak chosen secret.** Values under 32 bytes or with low variety are refused (3.3).
+9. **Deploy.** The live VM tracks upstream `main`; nothing here is live until the owner updates that
+   checkout and restarts the service.
 
 ## 6.1 Out of scope
 
 - Any tool that returns a secret value, or reveals a webhook secret to a bot.
-- Setting a bot's **own** webhook secret from a tool (stays UI-only), and token issuance or rotation on
-  the hub side.
-- Changing another bot's permissions, memory, voice, computer or app connections (unchanged).
+- Setting a bot's own webhook secret from a tool, and token issuance or rotation on the hub side.
+- Changing another bot's permissions, memory, voice or app connections.
 - OAuth MCP servers; stdio MCP servers (stay admin-only).
-- Cross-space or cross-account management.
+- Cross-space or cross-account management, and sources shared between members.
 - Changing how approvals work for humans, or any path where a bot approves as the owner.
 - Tailscale Funnel or any public ingress.
 - Deploying, restarting the service, or touching the live checkout.
 
 ## 7. Testing
 
-- **Unit (core/adapters):** ref parsing; path validation (`..`, absolute, symlink, NUL, oversize,
-  trailing newline); fingerprint and constant-time compare, including the under-24-byte case; the
-  permission function across the matrix (flag off, target not a child, source not allowing the bot, use
-  or origin, other space, run not user-started); `parseMcpServerToolArgs` with literal vs ref
-  combinations and `assign_to_self` vs `assign_to_bot_id`.
-- **Resolver with a fake SSH transport:** host-key mismatch, timeout, missing file, oversize, remote
-  stderr never surfaced.
-- **Approval:** card contents (name, slug, origin, target, fingerprint, no value); the stored request is
-  what replays; a fingerprint change while pending aborts; "Always allow" not offered; auto-review does
-  not skip; a run tainted by channel or webhook content still needs a card.
-- **Postgres product tests (testkit, like `bot-secrets.test.ts`):** with a scripted runtime, the admin bot creates
-  the server for a Lead; a `BotMcpServer` row exists only for that Lead; the webhook secret verifies as a
-  match; the previous secret is replaced atomically; another bot cannot use the server. **Leak test:** put
-  a sentinel in the source file and scan messages, thread events, run logs, tool results, audit rows and
-  error strings for it and for its base64 and URL-encoded forms.
-- **Audit:** each action above writes its event with no value and the expected metadata.
+- **Unit:** key validation (`..`, absolute, NUL, bad characters); value strength (31 bytes refused,
+  32 accepted, whitespace refused, low variety refused, trailing newline trimmed once); fingerprint and
+  constant-time compare; the permission function across the matrix (flag off, grandchild refused,
+  child of another bot refused, listed target allowed, other user's bot refused, self refused, source
+  allowing no bots, wrong use or origin, run not user-started); `parseMcpServerToolArgs` with literal vs
+  ref and `assign_to_self` vs `assign_to_bot_id`; config file validation and the kill switch.
+- **Resolver with a fake SFTP server:** host-key mismatch, timeout, missing file, non-regular file,
+  oversize, no `exec` ever requested, stderr never surfaced.
+- **Approval:** card contents with no value; no `Secret`, `McpServer` or `BotMcpServer` row before Allow;
+  no `mcp_approval` card on the ref path and the caller never assigned; the stored request is what applies;
+  a value change while pending aborts; a source removed or narrowed while pending refuses; "Always allow"
+  not offered; auto-review does not skip.
+- **Postgres product tests (testkit, like `bot-secrets.test.ts`):** with a scripted runtime, the admin bot
+  creates the server for its child Lead; a `BotMcpServer` row exists only for that Lead; a forced failure
+  in the transaction leaves no rows; a retried apply is a no-op; the webhook secret is replaced through
+  `storeBotWebhookKey`, a signed delivery with the new value is accepted, and one with the old value
+  gets 401. **Leak test:** put a sentinel in the source file and run allow, deny and repeated-deny paths;
+  scan messages, thread events, run logs, tool results, audit rows and error strings for it and its base64
+  and URL-encoded forms.
+- **Audit:** each event in 3.10 is written with the acting bot id, no value, and metadata keys that
+  survive `CONTENT_KEY`.
 - **Schema and evals:** tool schema tests beside `pi-runtime-tool-schema.test.ts`; a tool-choice eval so
-  the admin bot picks `set_child_webhook_secret` instead of asking for a pasted value.
-- **Manual, test lane after review (the owner):** point a source at the hub host with a throwaway file; run the
-  three-step connection for a throwaway Lead against the hub and confirm the hub accepts the webhook
-  signature. Not done from a session.
+  the admin bot uses refs instead of asking for a pasted value.
+- **Manual, test lane after review (the owner):** a throwaway source pointing at the hub host with a
+  throwaway file, `MCP_ALLOW_PRIVATE_ENDPOINT` on, and wiring of a throwaway Lead; confirm the hub's signed
+  delivery is accepted. Not done from a session.
 
 ## 8. Open questions for the owner
 
-1. **Scope of "manage":** is "bots the admin bot created" enough, or do you want to list target Leads per source
-   (the plan supports both)? Are the Leads created by the admin bot or by hand?
-2. **Source host:** can the Rakazo host reach the hub host over SSH/tailnet? Which account, and can it be a
-   dedicated read-only user limited to `<hub-config-dir>/`? Alternative: the hub serves these files
-   over an authenticated tailnet endpoint instead of SSH.
-3. **Infisical:** do you want the `store` resolver in phase 1, and should hub tokens move there?
-4. **Standing approval:** is a card per wiring acceptable, or do you want phase 3 rules? If so, what cap
-   and expiry?
-5. **Fingerprint:** are 8 hex of SHA-256 (high-entropy values only) acceptable on the card and in audit,
-   or match plus length only?
-6. **Replace vs fail:** if the Lead already has a webhook secret, or an MCP server of that name, should
-   the tool replace after approval (plan default) or refuse?
-7. **Reassign:** when moving a server from bot A to B, unassign A automatically, or keep both? Plan
-   default: explicit `unassign`.
-8. **Ref-only policy:** should a deployment setting force refs and refuse literal `secret` / `headers` in
-   `add_mcp_server` for bots with management on?
-9. **Audit:** should a read of a source also notify you, or is the audit log enough?
+1. **New dependency:** is adding `ssh2` (dynamically loaded, only with an `ssh_file` source) acceptable?
+2. **Source host:** can the Rakazo host reach the hub host over the tailnet with a dedicated SFTP-only,
+   chrooted, read-only account? Or would you rather the hub serve the files over a tailnet HTTPS endpoint?
+   Either way a tailnet hub needs `MCP_ALLOW_PRIVATE_ENDPOINT=true`, which allows private endpoints for
+   every MCP server on the deployment. Is that acceptable?
+3. **Scope:** are the Leads created directly by the admin bot, or by hand (then listed per source in
+   `allowedTargets`)? Are you the user of both the admin bot and the Leads?
+4. **Infisical:** do you want the `store` resolver earlier than phase 2, and should hub tokens move there?
+5. **Standing approval:** is a card per wiring acceptable, or do you want phase 3 rules (cap, expiry)?
+6. **Hub secret format:** is each hub token and `.webhook-secret` at least 32 printable bytes, and does
+   the hub sign with the raw file string as the HMAC key (no `whsec_` decoding) using the `webhook-*`
+   headers?
+7. **Replace vs refuse:** the plan replaces an existing webhook secret after approval but refuses an MCP
+   server name collision. Is that right?
+8. **Ref-only policy:** should the deployment refuse literal `secret` / `headers` in `add_mcp_server`
+   for bots with management on?
+9. **Audit:** should a source read also notify you, or is the audit log enough?
+
+## Changes since review
+
+- `add_mcp_server` described as it is (writes before approval; card only with `assign_to_self`, which
+  assigns to the caller). The ref path now writes nothing before approval, uses the fleet card in the
+  caller's thread, posts no `mcp_approval` card, and assigns only the target (3.5).
+- Two reads are stated explicitly, with the preview read audited, rate-limited and covered by the leak test.
+  One apply read serves both the comparison and the write (3.2).
+- `assign_mcp_server` is moved to phase 2 and limited to source-created servers, with a card (3.5).
+- SSH: `ssh2` SFTP only, `ForceCommand internal-sftp` plus chroot, a pinned host key with no auto-update,
+  owner-rotated key isolated from tools, and the tailnet HTTPS alternative (3.6).
+- Webhook values must be at least 32 bytes, with no short-value fingerprint case. The inbound check is
+  confirmed to take the raw value, and in-flight behaviour on replacement is described (3.3).
+- Sources are per (Space, user), allow no bots by default, and the run's user must be the target's user.
+  Scope is direct children only, which is new and narrower than fleet scope (3.1, 3.4).
+- Section 2 fixed. `update_bot` does switch a child's computer mode in code, contrary to
+  `docs/fleet-management.md`; this is noted rather than relied on.
+- The webhook write goes through `storeBotWebhookKey`. `verify_secret_ref` is specified (slot, no card,
+  limits, audit) and moved to phase 2.
+- The private-endpoint flag is a prerequisite, not relaxed by origins.
+- Audit: named contract change, no `tool.call`, `actorBotId` in flat metadata, events recorded from
+  adapters, key names that survive the content filter (3.10).
+- Added a kill switch, rollback notes, all-or-nothing writes, idempotent retry, and source removal
+  while pending (3.7, 3.8).
+- Phase 1 is shrunk to webhook plus MCP-by-ref, one source kind, deployment config, and no migration.
