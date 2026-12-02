@@ -37,13 +37,17 @@ A follow-up counts as yours only when its source message was written by you.
 - `organize_bot`: sets a section (`section`), clears it (`clear_section: true`) or sets a pin on a bot
   or a group.
 - `update_bot` with `bot_id`: edits another bot's name, description, color and
-  notifications. It cannot change another bot's avatar image or instructions. Without `bot_id` it
-  acts on the calling bot as before.
+  notifications, and, with an approval card, its settings, including whether it uses the team's
+  computer or its own. It cannot change another bot's avatar image or instructions. Without `bot_id`
+  it acts on the calling bot as before.
 - `set_child_instructions`: replaces another bot's instructions. The bot passes the version it read
   with `list_fleet`.
 - `set_child_bot_model`: sets or clears another bot's model and thinking level.
 - `create_child_routine`: schedules a prompt for another bot, or starts it on a webhook, Git event, chat message or email.
 - `archive_bot`: archives another bot after confirming its exact name. It cannot archive itself.
+- `set_child_webhook_secret` and `wire_child_mcp_server`: set another bot's webhook key, or give it a
+  remote MCP server, from a value the bot names but never sees. See
+  [Wiring secrets by reference](#wiring-secrets-by-reference).
 
 ## Approval
 
@@ -70,11 +74,41 @@ require one.
 ## What a bot cannot do
 
 - Permanently delete a bot.
-- Use bot management tools to read, request or change secrets. Instructions, profile fields and
-  routine names and prompts containing credentials detected by the run's secret filter are refused.
-- Change another bot's permissions, memory scope, computer, voice or app connections.
+- Use bot management tools to read or request secrets, or to change them other than by reference
+  (below). Instructions, profile fields and routine names and prompts containing credentials detected
+  by the run's secret filter are refused. A bot with this switch on cannot pass a credential value to
+  `add_mcp_server` either.
+- Change another bot's permissions, memory scope, voice or app connections.
 - Move a bot between spaces. Every tool works inside the space and account of the run.
 - Remove itself from the group it is running in.
+
+## Wiring secrets by reference
+
+When the operator has set up a [secret source](./self-host-secret-sources.md), a managing bot can
+set another bot's webhook signing key (`set_child_webhook_secret`) or give it a remote MCP server
+whose credential comes from the source (`wire_child_mcp_server`). The bot passes the source's name
+and a key, never the value. This is the one way bot management tools change a secret, and it is
+narrower than the other tools:
+
+- Only in a chat you started and are in: not in routines, not in runs started by another bot, a
+  message from someone else, a ticket or a webhook, and never from a subagent.
+- Only on your own bots that the calling bot created itself, or that the source lists. Bots created
+  by other bots further down, and the calling bot itself, are out of reach.
+- Only with a source that is yours, in this Space, and that allows this bot, this use and, for MCP,
+  this endpoint.
+- Every call shows a card, in every approval mode, Never ask included. An Always allow rule or
+  auto-review never passes it, and the card offers Allow or Deny only. A block rule still refuses it.
+- The card shows the target bot, the source and key, the value's length and fingerprint (the first 8
+  characters of `sha256sum` of the file, without its trailing newline) and, for MCP, the endpoint and
+  its origin. Nothing is written before you allow it. The bot's result has the same length and
+  fingerprint, never the value.
+- Replacing a key warns that the same key signs the bot's Git deliveries. If the bot has a routine
+  started by Git deliveries, replacing its key is refused instead.
+- An MCP server with a name already in use is refused, not replaced. The server goes to the target
+  bot only.
+- When you allow, the value is read once more, and written only if it still matches the card. If the
+  value changed, the source no longer allows it, or the feature was turned off, nothing is written
+  and the card says why.
 
 ## Limits
 
@@ -83,6 +117,8 @@ require one.
 - `list_fleet` returns at most 200 bots and 100 groups, and says when the result is truncated.
 - A bot writes at most one set of instructions per bot per run, and must pass the version it read.
   If that bot changed in the meantime, the edit is refused and the bot reads it again.
+- A secret wiring waits on at most one card per bot and value at a time. A managing bot can start at
+  most 10 reads from a source an hour, and you 30 a day.
 
 ## History, events and routines
 

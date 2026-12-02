@@ -69,6 +69,8 @@ import { deleteStrandedEndedRoutines } from "../../routines/routine-end.js";
 import { createStrategicInitiativeReconciler } from "../../routines/strategic-initiative.js";
 import { localModelsApiKey } from "../../runtime/pi/models/pi-local-provider-id.js";
 import type { SecretCleanupDeps } from "../../secrets/secret-cleanup.js";
+import type { SecretSources } from "../../secrets/sources/secret-sources.js";
+import { loadSecretSources } from "../../secrets/sources/secret-sources.js";
 import { webOriginFromEnv } from "../../server/server-foundation.js";
 import { workspaceSaveLimits } from "../../storage/workspace-save-policy.js";
 import { taskCallbackRootKey } from "../../tasks/task-callbacks.js";
@@ -99,6 +101,8 @@ export interface RunRuntimeEnv extends PipedreamEnvironmentValues {
   mcpStdioAllowedCommands: string[];
   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
   mcpAllowPrivateEndpoint: boolean;
+  /** From `SECRET_SOURCES_FILE`; absent turns secret wiring off. */
+  secretSources?: SecretSources;
   deploymentLabs: LabFeature[];
   phoneCallsEnabled: boolean;
   phoneCallRingSeconds: number;
@@ -135,6 +139,7 @@ export function runRuntimeEnvFromProcess(source: NodeJS.ProcessEnv): RunRuntimeE
       .filter(Boolean),
     mcpStdio: mcpStdioOptionsFromEnv(source),
     mcpAllowPrivateEndpoint: source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",
+    secretSources: loadSecretSources(source.SECRET_SOURCES_FILE),
     pipedreamClientId: source.PIPEDREAM_CLIENT_ID,
     pipedreamClientSecret: source.PIPEDREAM_CLIENT_SECRET,
     pipedreamProjectId: source.PIPEDREAM_PROJECT_ID,
@@ -234,6 +239,7 @@ type SetByRunRuntime =
   | "listConnectedPlugins"
   | "secrets"
   | "mcpAllowPrivateEndpoint"
+  | "secretSources"
   | "deploymentModelKey"
   | "deploymentModelConfigured"
   | "dataDir"
@@ -325,6 +331,7 @@ export function createRunRuntime(
       process.env.TYPESAFE_API_KEY ?? "",
     ].filter(Boolean),
     mcpAllowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
+    secretSources: env.secretSources,
     deploymentModelKey: env.deploymentModelKey,
     deploymentModelConfigured: env.deploymentModelConfigured,
     dataDir: env.dataDir,

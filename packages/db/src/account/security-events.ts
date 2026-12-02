@@ -68,25 +68,8 @@ export function installSecurityEventStore(db: SecurityEventDb | undefined): void
  * Never throws; a failed write is logged and the caller carries on.
  */
 export async function recordSecurityEvent(input: SecurityEventInput): Promise<void> {
-  const context = getLogContext();
-  const caller = securityRequest.getStore();
-  const event = {
-    type: input.type,
-    userId: bounded(input.userId ?? context["user.id"], 128),
-    spaceId: bounded(input.spaceId ?? context["space.id"], 128),
-    ip: bounded(input.ip ?? caller?.ip, 64),
-    userAgent: bounded(input.userAgent ?? caller?.userAgent, 512),
-    metadata: securityEventMetadata(input.metadata),
-  };
-  const level = FAILURE_TYPES.has(event.type) ? "warn" : "info";
-  getLogger()[level]("security.event", {
-    "security.event.type": event.type,
-    "user.id": event.userId ?? undefined,
-    "space.id": event.spaceId ?? undefined,
-    "client.ip": event.ip ?? undefined,
-    "user_agent.original": event.userAgent ?? undefined,
-    "security.event.metadata": event.metadata,
-  });
+  const event = securityEventRow(input);
+  logSecurityEvent(event);
   if (store) {
     try {
       // An event may name another user or no Space at all, and must never be lost to
@@ -97,6 +80,47 @@ export async function recordSecurityEvent(input: SecurityEventInput): Promise<vo
       getLogger().error("security.event.write_failed", error);
     }
   }
+  await forwardSecurityEvent(event);
+}
+
+export type SecurityEventRow = {
+  type: SecurityEventType;
+  userId: string | null;
+  spaceId: string | null;
+  ip: string | null;
+  userAgent: string | null;
+  metadata: SecurityEventMetadata;
+};
+
+/** The row an event is stored as: caller details from the request, metadata made content-free. */
+export function securityEventRow(input: SecurityEventInput): SecurityEventRow {
+  const context = getLogContext();
+  const caller = securityRequest.getStore();
+  return {
+    type: input.type,
+    userId: bounded(input.userId ?? context["user.id"], 128),
+    spaceId: bounded(input.spaceId ?? context["space.id"], 128),
+    ip: bounded(input.ip ?? caller?.ip, 64),
+    userAgent: bounded(input.userAgent ?? caller?.userAgent, 512),
+    metadata: securityEventMetadata(input.metadata),
+  };
+}
+
+/** The structured `security.event` log line every stored event also gets. */
+export function logSecurityEvent(event: SecurityEventRow): void {
+  const level = FAILURE_TYPES.has(event.type) ? "warn" : "info";
+  getLogger()[level]("security.event", {
+    "security.event.type": event.type,
+    "user.id": event.userId ?? undefined,
+    "space.id": event.spaceId ?? undefined,
+    "client.ip": event.ip ?? undefined,
+    "user_agent.original": event.userAgent ?? undefined,
+    "security.event.metadata": event.metadata,
+  });
+}
+
+/** An account's own action is also appended to its organization's audit log. */
+export async function forwardSecurityEvent(event: SecurityEventRow): Promise<void> {
   if (event.userId && !NOT_AUDITED.has(event.type)) {
     const { kind, runId, by } = event.metadata;
     const userId = event.userId;

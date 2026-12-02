@@ -194,3 +194,79 @@ describe("gateToolCall: typing into a page after outside content, in Auto", () =
     expect(reviewOnly).toEqual([false, true]);
   });
 });
+
+describe("gateToolCall: wiring a secret into another bot", () => {
+  const judge = vi.fn();
+  const wire = (
+    name: string,
+    options: { mode: "ask" | "auto" | "never"; rule?: "always_allow" | "deny" },
+  ) => {
+    const args = { botId: "lead", source: "hub", key: "lead.webhook-secret", slot: "webhook" };
+    const executionId = JSON.stringify(["pi-tool", "main", "call-1"]);
+    const request = {
+      name,
+      args,
+      executionId,
+      connectorCall: { tool: name, args, executionId, route: undefined },
+      effectRequest: args,
+      replayEffectToolName: name,
+      fleetSummary: { title: "Set the webhook key of Lead?", lines: [] },
+      heldForApproval: false,
+      settingsChange: false,
+      ignoresAllowRules: false,
+    } as unknown as ToolRequest;
+    const ctx = {
+      deps: { prisma: {}, autoReview: judge },
+      run: { id: "run-1", userId: "user-1", spaceId: "space-1", trigger: "user" },
+      runId: "run-1",
+      bot: { id: "bot-1", name: "Chief" },
+      thread: { id: "thread-1" },
+      context: { signal: new AbortController().signal },
+      source: { ownerStartedRun: true },
+      tools: { connector: new Map(), connectedPlugins: [] },
+      state: {
+        tainted: false,
+        effects: { consumedIds: new Set(), counts: new Map(), occurrences: [] },
+      },
+      trust: {
+        loadApprovalRules: async () =>
+          options.rule ? [{ effect: options.rule, matchKind: "tool", matchValue: name }] : [],
+        loadAutoReviewPreference: async () => ({
+          enabled: options.mode === "auto",
+          skipApprovals: options.mode === "never",
+        }),
+      },
+    };
+    return gateToolCall(ctx as never, request, undefined).catch((error: Error) => error.message);
+  };
+
+  beforeEach(() => {
+    plans.length = 0;
+    judge.mockClear();
+  });
+
+  it("asks the owner in Ask, Auto and Never ask, and over an Always allow rule", async () => {
+    for (const name of ["set_child_webhook_secret", "wire_child_mcp_server"]) {
+      plans.length = 0;
+      for (const mode of ["ask", "auto", "never"] as const) {
+        expect(await wire(name, { mode }), `${name} ${mode}`).toBe("asks the user");
+      }
+      expect(await wire(name, { mode: "ask", rule: "always_allow" })).toBe("asks the user");
+      expect(await wire(name, { mode: "never", rule: "always_allow" })).toBe("asks the user");
+      expect(plans, name).toEqual(["ask", "ask", "ask", "ask", "ask"]);
+    }
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it("is still refused by a rule that blocks it", async () => {
+    expect(await wire("set_child_webhook_secret", { mode: "never", rule: "deny" })).toEqual({
+      result: { error: expect.stringContaining("is blocked in this space") },
+    });
+  });
+
+  it("leaves another fleet tool to the owner's mode and rules", async () => {
+    await wire("set_child_bot_model", { mode: "never" });
+    await wire("set_child_bot_model", { mode: "ask", rule: "always_allow" });
+    expect(plans).toEqual(["allow", "allow"]);
+  });
+});

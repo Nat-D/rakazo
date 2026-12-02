@@ -146,6 +146,20 @@ export async function addMcpServerFromTool(
         "Invalid MCP server details. Required: name, transport (streamable_http|sse), and an endpoint URL.",
     };
   }
+  // A bot that manages other bots never holds a credential's value in its context.
+  if (parsed.secret || Object.keys(parsed.headers).length > 0) {
+    const caller = await deps.prisma.bot.findUnique({
+      where: { id: botId },
+      select: { fleetManagement: true },
+    });
+    if (caller?.fleetManagement) {
+      return {
+        error: deps.secretSources
+          ? "Bots that manage other bots cannot pass credential values. Name the value by reference with wire_child_mcp_server, or ask the owner to add the credential in Settings."
+          : "Bots that manage other bots cannot pass credential values. Ask the owner to add the credential in Settings.",
+      };
+    }
+  }
   try {
     await assertSafeRemoteUrl(parsed.endpoint, deps.secretHttp?.resolveHostname, {
       allowPrivateEndpoint: deps.mcpAllowPrivateEndpoint === true,

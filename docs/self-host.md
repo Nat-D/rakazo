@@ -206,6 +206,8 @@ Compose bot homes mount only their own subdirectory of the application volume us
   forward or CC to it starts its routines.
 - [Webhooks on a private network](./self-host-webhooks.md): receive webhooks while the app stays
   on your tailnet, LAN or VPN.
+- [Secret sources](./self-host-secret-sources.md): let a managing bot wire another bot's webhook key
+  or MCP credential from a file on another host, without seeing it.
 - [Computer providers](./self-host-sandbox-providers.md) and
   [Docker computers](./self-host-docker-computers.md): where bot computers run and how they are
   limited.

@@ -40,6 +40,10 @@ The model has no tool for reading these values, and the backend removes direct a
 
 This boundary supports authenticated HTTP requests. Injecting a site credential into an AI-controlled shell command, file or arbitrary environment variable would let those commands read it, so those paths are not exposed. A value you deliberately want in the bot's own shell is a command variable, below. APIs needing request signing, OAuth refresh, multiple credentials or custom protocols should use a connector adapter. Existing `request_secret` calls with a `connectionId` retain their one-use connector-code flow.
 
+A bot that manages other bots can also set another bot's webhook key or MCP credential from a file
+the operator made available, without seeing the value: see
+[Wiring secrets by reference](./fleet-management.md#wiring-secrets-by-reference).
+
 ## Command variables
 
 When a value belongs in the bot's own shell rather than an HTTP header, save it as a command credential. The bot calls `request_secret` with `"auth": {"type":"command"}` and no origin:

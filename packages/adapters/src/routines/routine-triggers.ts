@@ -195,7 +195,8 @@ const WEBHOOK_KEY_KIND = "webhook";
 
 /**
  * Store a new webhook key for the bot and return it. The key signs both its webhook and its Git
- * deliveries. `replace` rotates an existing key; without it, a bot that already has one keeps it
+ * deliveries. It is 32 random bytes unless `value` names one already checked for strength.
+ * `replace` rotates an existing key; without it, a bot that already has one keeps it
  * and nothing is returned, so a key in use elsewhere never changes under it. A key stored here
  * but not saved (another one landed first) is removed by the store's write-ahead cleanup.
  */
@@ -203,7 +204,7 @@ export async function storeBotWebhookKey(
   deps: { prisma: PrismaClient; secretStore: Pick<SecretStore, "put"> },
   bot: { id: string; spaceId: string; userId: string },
   context: AdapterContext,
-  options: { replace: boolean },
+  options: { replace: boolean; value?: string },
 ): Promise<string | null> {
   if (!options.replace) {
     const current = await deps.prisma.bot.findUnique({
@@ -212,7 +213,7 @@ export async function storeBotWebhookKey(
     });
     if (current?.webhookSecretId) return null;
   }
-  const plaintext = randomBytes(32).toString("base64url");
+  const plaintext = options.value ?? randomBytes(32).toString("base64url");
   const stored = await deps.secretStore.put(plaintext, context);
   const saved = await deps.prisma.$transaction(async (tx) => {
     const [locked] = await tx.$queryRaw<Array<{ webhookSecretId: string | null }>>`

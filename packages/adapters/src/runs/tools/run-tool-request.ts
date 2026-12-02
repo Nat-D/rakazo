@@ -39,6 +39,7 @@ import { routineRunUsesOwnerComputer } from "../../routines/routine-owner-comput
 import { reachesManagedRoutines } from "../../routines/routine-target.js";
 import { canonicalToolEvents } from "../../routines/routine-triggers.js";
 import { listVaultItems } from "../../secrets/bot-secrets.js";
+import { isSecretWiringTool } from "../../secrets/sources/secret-wiring.js";
 import type { VaultCardUse, VaultLoginUse } from "../../secrets/vault/vault-card-use.js";
 import {
   cardUseSummary,
@@ -72,6 +73,7 @@ import { fleetPrepareDeps } from "../turn/run-model.js";
 import { refusal } from "../turn/tool-refusal.js";
 import { BUILTIN_AGENT_TOOL_NAMES, FLEET_WRITE_TOOL_NAMES_SET } from "./run-tool-selection.js";
 import { holdSharedPageSave } from "./run-tools-pages.js";
+import { prepareSecretWiringRequest } from "./run-tools-secret-wiring.js";
 import { scheduleCreateRefusal, scheduleUpdatePreview } from "./run-tools-tasks.js";
 import { USER_COMPUTER_TOOLS } from "./run-tools-user-computer.js";
 
@@ -487,13 +489,21 @@ export async function prepareToolRequest(
     const { bot_id: _id, bot_name: _name, ...rest } = args;
     args = rest;
   }
+  // Secret wirings run every check of their own, helpers first, before the one preview read that
+  // builds their card. An approved replay goes on to the handler, which checks again.
+  if (isSecretWiringTool(name) && nextApprovedTool !== name) {
+    const prepared = await prepareSecretWiringRequest(ctx, name, args, executionId);
+    if ("error" in prepared) return prepared;
+    args = prepared.canonical;
+    request.fleetSummary = prepared.summary;
+  }
   const managedRoutines = reachesManagedRoutines(name, args);
   const fleetWrite =
     FLEET_WRITE_TOOL_NAMES_SET.has(name) ||
     name === "archive_bot" ||
     (name === "update_bot" && argumentGiven(args.bot_id)) ||
     (managedRoutines && name !== "schedule_list");
-  if (fleetWrite || name === "list_fleet" || managedRoutines) {
+  if (!isSecretWiringTool(name) && (fleetWrite || name === "list_fleet" || managedRoutines)) {
     if (isSubagentToolExecution(executionId))
       return refusal("helper_bot_management", "Helpers cannot use bot management tools.");
     // The run-start snapshot is not enough: the owner can turn the switch off mid-run.
@@ -720,7 +730,8 @@ export async function prepareToolRequest(
     name === "update_bot" ||
     name === "schedule_create" ||
     name === "schedule_update" ||
-    isFleetApprovalTool(name)
+    isFleetApprovalTool(name) ||
+    isSecretWiringTool(name)
   )
     request.effectRequest = args;
   return undefined;

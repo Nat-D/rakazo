@@ -30,6 +30,7 @@ import type { RemoteTransportDependencies } from "../../mcp/remote-mcp.js";
 import type { MemoryProviderResolver } from "../../memory/memory-provider-factory.js";
 import type { MessagingDelivery } from "../../messaging/messaging-delivery.js";
 import type { CodexLiveCatalog } from "../../runtime/pi/models/pi-codex-catalog.js";
+import type { SecretSources } from "../../secrets/sources/secret-sources.js";
 import type { TicketChangeNotifier } from "../../tasks/ticket-changes.js";
 
 export interface ExecutorDeps {
@@ -91,6 +92,8 @@ export interface ExecutorDeps {
   secretHttp?: RemoteTransportDependencies;
   /** Allow RFC1918 / Docker-network MCP URLs when the operator enabled the escape. */
   mcpAllowPrivateEndpoint?: boolean;
+  /** Owner-registered places a managing bot may wire secrets from. Absent turns the tools off. */
+  secretSources?: SecretSources;
   /** Remote cloud coding agents. Null/omit means tools stay uninjected. */
   cloudAgent?: CloudAgentConnection | null;
   /** Environments users connected themselves; a run uses its user's before the deployment's. */

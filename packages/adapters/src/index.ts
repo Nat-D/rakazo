@@ -304,6 +304,12 @@ export * from "./secrets/secret-migration.js";
 export * from "./secrets/secret-persistence.js";
 export * from "./secrets/secret-store-factory.js";
 export * from "./secrets/secrets.js";
+export type {
+  SecretSourceConfig,
+  SecretSourceReader,
+  SecretSources,
+} from "./secrets/sources/secret-sources.js";
+export { createSecretSources, loadSecretSources } from "./secrets/sources/secret-sources.js";
 export * from "./secrets/vault/page-share-secrets.js";
 export { listVaultItemUses } from "./secrets/vault/vault-activity.js";
 export {

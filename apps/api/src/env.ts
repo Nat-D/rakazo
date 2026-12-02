@@ -4,6 +4,7 @@ import type {
   ApnsVoipConfig,
   MessagingEnvironmentValues,
   SandboxProviderOptions,
+  SecretSources,
 } from "@rakazo/adapters";
 import {
   absoluteHttpOrigin,
@@ -12,6 +13,7 @@ import {
   deploymentLabsFromEnv,
   inboundOrigin,
   liveModelCatalogEnabled,
+  loadSecretSources,
   mcpStdioOptionsFromEnv,
   messagingEnvFromProcess,
   openAiCompatAllowPublicHosts,
@@ -176,6 +178,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
   /** Deployment-owner escape for remote MCP on RFC1918 / Docker-network hosts. */
   mcpAllowPrivateEndpoint: boolean;
+  /** Owner-registered secret sources from `SECRET_SOURCES_FILE`; absent turns secret wiring off. */
+  secretSources?: SecretSources;
   port: number;
   gitSha: string | undefined;
   /** Oldest client build per kind the API still serves (RAKAZO_MIN_CLIENT_BUILD). */
@@ -384,6 +388,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
       .filter(Boolean),
     mcpStdio: mcpStdioOptionsFromEnv(source),
     mcpAllowPrivateEndpoint: source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",
+    secretSources: loadSecretSources(source.SECRET_SOURCES_FILE),
     port: Number(source.API_PORT ?? 3100),
     gitSha: optional(source.GIT_SHA) ?? optional(source.RAKAZO_GIT_SHA),
     minimumClientBuilds: parseMinimumClientBuilds(source.RAKAZO_MIN_CLIENT_BUILD),

@@ -144,6 +144,11 @@
       "types": "./src/node/sandbox-command.ts",
       "development": "./src/node/sandbox-command.ts",
       "default": "./src/node/sandbox-command.ts"
+    },
+    "./node/secret-ref-value": {
+      "types": "./src/node/secret-ref-value.ts",
+      "development": "./src/node/secret-ref-value.ts",
+      "default": "./src/node/secret-ref-value.ts"
     }
   },
   "scripts": {

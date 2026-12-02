@@ -39,6 +39,17 @@ const fleetGroupTargetProperties = {
   group_name: { type: "string", description: "Exact name of the group." },
 };
 
+const secretRefProperty = {
+  type: "object",
+  description: "Where the value lives: a secret source's name and a file key under it.",
+  properties: {
+    source: { type: "string" },
+    key: { type: "string", description: "A file name, or dir/name." },
+  },
+  required: ["source", "key"],
+  additionalProperties: false,
+} as const;
+
 /** Skill, helper, bot, group, preference and feedback tools. */
 export const fleetTools: ConnectorTool[] = [
   {
@@ -386,6 +397,52 @@ export const fleetTools: ConnectorTool[] = [
     description:
       "Schedule a routine that wakes a bot in this space in its own thread. Identify it by bot_id or bot_name (exact). Repeats: cron or every/unit (min 1 minute), optionally until endAt. One-shot: runAt, delayMinutes, or delaySeconds. on: events, as in schedule_create.",
     inputSchema: createChildRoutineInputSchema,
+  },
+  {
+    name: "set_child_webhook_secret",
+    description:
+      "Set the webhook signing key of a bot you manage to a value the owner keeps in a secret source, named by source and key. You never see the value: the owner approves a card showing its length and fingerprint. Use this instead of asking anyone to paste a key.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bot_id: { type: "string", description: "The bot's id from list_fleet." },
+        secret_ref: secretRefProperty,
+      },
+      required: ["bot_id", "secret_ref"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "wire_child_mcp_server",
+    description:
+      "Add a remote MCP server for a bot you manage, with its credential taken from the owner's secret source by name. Give secret_ref for a bearer token or header_refs for one header, never the value. The server is assigned to that bot only, after the owner approves a card.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bot_id: { type: "string", description: "The bot's id from list_fleet." },
+        name: { type: "string", minLength: 1, maxLength: 120 },
+        endpoint: { type: "string", description: "The server URL." },
+        transport: { type: "string", enum: ["streamable_http", "sse"] },
+        secret_ref: secretRefProperty,
+        header_refs: {
+          type: "object",
+          description: 'One header, e.g. { "Authorization": { source, key, prefix: "Bearer " } }.',
+          additionalProperties: {
+            type: "object",
+            properties: {
+              ...secretRefProperty.properties,
+              prefix: { type: "string", maxLength: 64 },
+            },
+            required: ["source", "key"],
+            additionalProperties: false,
+          },
+          minProperties: 1,
+          maxProperties: 1,
+        },
+      },
+      required: ["bot_id", "name", "endpoint", "transport"],
+      additionalProperties: false,
+    },
   },
   {
     name: "archive_bot",

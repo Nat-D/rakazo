@@ -760,6 +760,7 @@ export async function selectRunTools(
         ? [...(bot.disabledBuiltinTools ?? []), "handoff_to_bot"]
         : bot.disabledBuiltinTools,
       fleetManagement: bot.fleetManagement,
+      secretSources: Boolean(deps.secretSources),
       hasTeammates: teammates.length > 0,
       hasGroups: otherGroups.length > 0,
       followUpFromUser: sourceMessage?.role === "user",
