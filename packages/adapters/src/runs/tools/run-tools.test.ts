@@ -337,3 +337,82 @@ describe("daily check-in dispatch restriction", () => {
     ).toEqual({ code: "daily_check_in_tool_not_allowed" });
   });
 });
+
+describe("tool allow-list at dispatch", () => {
+  const listed = (allowList: unknown) => {
+    const base = dispatchContext(false);
+    return { ...base, bot: { id: "bot-1", enabledBuiltinTools: allowList } };
+  };
+  const refusalCodeOf = (ctx: { state: object }) =>
+    (ctx.state as { toolRefusals?: Map<string, unknown> }).toolRefusals?.get("call-1");
+
+  it.each([
+    "web_fetch",
+    "update_bot",
+    "send_email",
+    "computer_shell",
+    "list_fleet",
+    "organize_bot",
+    "handoff_to_bot",
+    "update_preferences",
+    "made_up_tool",
+  ])("refuses %s when it is not on the bot's list", async (name) => {
+    vi.mocked(gateToolCall).mockClear();
+    const ctx = listed(["message_bot"]);
+    expect(await applyTool(ctx as never, name, {}, "call-1")).toEqual({
+      error: `${name} is not available to this bot.`,
+    });
+    expect(gateToolCall).not.toHaveBeenCalled();
+    expect(audited).toEqual([]);
+    expect(refusalCodeOf(ctx)).toEqual({ code: "tool_not_offered" });
+  });
+
+  it("refuses an unlisted connector tool without calling its connector", async () => {
+    const execute = vi.fn();
+    const base = listed(["message_bot"]);
+    const ctx = { ...base, deps: { ...base.deps, connector: { execute } } };
+    ctx.tools.connector.set("read_inbox", {
+      name: "read_inbox",
+      route: { connectorId: "remote", resourceId: "server-1", toolName: "read_inbox" },
+    });
+
+    expect(await applyTool(ctx as never, "read_inbox", {}, "call-1")).toEqual({
+      error: "read_inbox is not available to this bot.",
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(ctx.state.tainted).toBe(false);
+  });
+
+  it("refuses a listed catalog call that resolves to an unlisted connector tool", async () => {
+    const execute = vi.fn();
+    const resolveCall = vi.fn(async () => ({
+      tool: { name: "send_invoice", route: { connectorId: "remote" } },
+      call: { tool: "send_invoice", args: {}, executionId: "call-1" },
+    }));
+    const base = listed(["message_bot", "installed_execute_tool"]);
+    const ctx = { ...base, deps: { ...base.deps, connector: { execute, resolveCall } } };
+    ctx.tools.connector.set("installed_execute_tool", {
+      name: "installed_execute_tool",
+      route: { connectorId: "remote", toolName: CATALOG_EXECUTE },
+    });
+
+    expect(
+      await applyTool(ctx as never, "installed_execute_tool", { id: "x:send_invoice" }, "call-1"),
+    ).toEqual({ error: "send_invoice is not available to this bot." });
+    expect(execute).not.toHaveBeenCalled();
+    expect(refusalCodeOf(ctx)).toEqual({ code: "tool_not_offered", target: "send_invoice" });
+  });
+
+  it("refuses every tool when the stored list is damaged", async () => {
+    const ctx = listed("message_bot");
+    expect(await applyTool(ctx as never, "message_bot", {}, "call-1")).toEqual({
+      error: "message_bot is not available to this bot.",
+    });
+  });
+
+  it("runs a listed tool", async () => {
+    const ctx = listed(["update_preferences"]);
+    const result = await applyTool(ctx as never, "update_preferences", {}, "call-1");
+    expect(result).toMatchObject({ timezone: "UTC" });
+  });
+});

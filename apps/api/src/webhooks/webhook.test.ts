@@ -37,6 +37,7 @@ function createDeps(
       spaceId: string;
       userId: string;
       webhookSecretId: string | null;
+      messageBotRecipients?: unknown;
       thread: { id: string } | null;
     } | null;
     secret?: {
@@ -1437,6 +1438,15 @@ describe("webhook secret cache", () => {
 
 describe("per-bot delivery limits", () => {
   const routine = { id: "routine-1", name: "Intake", prompt: "triage" };
+  // Only a bot with a recipient list is capped.
+  const intakeBot = (id = "bot-1", threadId = "thread-1") => ({
+    id,
+    spaceId: "ws-1",
+    userId: "user-1",
+    webhookSecretId: "secret-1",
+    messageBotRecipients: ["bot-chief"],
+    thread: { id: threadId },
+  });
   const deliver = (app: Hono, botId = "bot-1") =>
     app.request(`/api/v1/bots/${botId}/webhook`, {
       method: "POST",
@@ -1450,7 +1460,7 @@ describe("per-bot delivery limits", () => {
   };
 
   it("answers 429 with Retry-After past the minute cap, and starts no run for the extra", async () => {
-    const deps = createDeps({ routines: [routine] });
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
     const app = mountWith(deps, { perMinute: 2, perDay: 100 });
     expect((await deliver(app)).status).toBe(200);
     expect((await deliver(app)).status).toBe(200);
@@ -1464,7 +1474,7 @@ describe("per-bot delivery limits", () => {
 
   it("opens a new window after a minute", async () => {
     let clock = 5_000;
-    const deps = createDeps({ routines: [routine] });
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
     const app = mountWith(deps, { perMinute: 1, perDay: 100, now: () => clock });
     expect((await deliver(app)).status).toBe(200);
     expect((await deliver(app)).status).toBe(429);
@@ -1474,7 +1484,7 @@ describe("per-bot delivery limits", () => {
 
   it("stops at the daily cap even when the minute cap is not reached", async () => {
     let clock = 5_000;
-    const deps = createDeps({ routines: [routine] });
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
     const app = mountWith(deps, { perMinute: 100, perDay: 3, now: () => clock });
     for (let i = 0; i < 3; i++) {
       expect((await deliver(app)).status).toBe(200);
@@ -1486,22 +1496,10 @@ describe("per-bot delivery limits", () => {
   });
 
   it("counts each bot on its own", async () => {
-    const deps = createDeps({ routines: [routine] });
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
     const bots: Record<string, unknown> = {
-      "bot-1": {
-        id: "bot-1",
-        spaceId: "ws-1",
-        userId: "user-1",
-        webhookSecretId: "secret-1",
-        thread: { id: "t1" },
-      },
-      "bot-2": {
-        id: "bot-2",
-        spaceId: "ws-1",
-        userId: "user-1",
-        webhookSecretId: "secret-1",
-        thread: { id: "t2" },
-      },
+      "bot-1": intakeBot("bot-1", "t1"),
+      "bot-2": intakeBot("bot-2", "t2"),
     };
     (deps.prisma.bot.findUnique as unknown as ReturnType<typeof vi.fn>).mockImplementation(
       async (args: { where: { id: string } }) => bots[args.where.id] ?? null,
@@ -1513,7 +1511,7 @@ describe("per-bot delivery limits", () => {
   });
 
   it("does not count a request with a wrong key", async () => {
-    const deps = createDeps({ routines: [routine] });
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
     const app = mountWith(deps, { perMinute: 1, perDay: 100 });
     for (let i = 0; i < 5; i++) {
       const res = await app.request("/api/v1/bots/bot-1/webhook", {
@@ -1526,8 +1524,14 @@ describe("per-bot delivery limits", () => {
     expect((await deliver(app)).status).toBe(200);
   });
 
-  it("is off at 0", async () => {
+  it("leaves a bot with no recipient list uncapped, so existing webhooks keep working", async () => {
     const deps = createDeps({ routines: [routine] });
+    const app = mountWith(deps, { perMinute: 1, perDay: 1 });
+    for (let i = 0; i < 5; i++) expect((await deliver(app)).status).toBe(200);
+  });
+
+  it("is off at 0", async () => {
+    const deps = createDeps({ routines: [routine], bot: intakeBot() });
     const app = mountWith(deps, { perMinute: 0, perDay: 0 });
     for (let i = 0; i < 20; i++) expect((await deliver(app)).status).toBe(200);
   });

@@ -43,6 +43,7 @@ import {
   botInboundUrl,
   noneSkipped,
   resolveBotAvatarSet,
+  storedLimitList,
   VaultPolicy,
   vaultImportLogin,
   vaultImportOrigin,
@@ -394,6 +395,10 @@ export function botsRoutes(ctx: RouterContext) {
           computerMode: source.computer?.scope === "dedicated" ? "dedicated" : "team",
           ...carriedBotModelPin(source),
           disabledBuiltinTools: source.disabledBuiltinTools,
+          // A copy of a limited bot is just as limited.
+          enabledBuiltinTools: storedLimitList(source.enabledBuiltinTools),
+          messageBotRecipients: storedLimitList(source.messageBotRecipients),
+          chatHistoryRetentionDays: source.chatHistoryRetentionDays ?? null,
           replyMode: source.replyMode,
         });
         const assignments = await deps.prisma.botMcpServer.findMany({

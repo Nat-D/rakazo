@@ -689,6 +689,39 @@ describe("a bot with a recipient list", () => {
     expect(harness.enqueue).not.toHaveBeenCalled();
   });
 
+  it("counts characters, not UTF-16 units: 600 emoji are delivered and 601 are not", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const ok = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "😀".repeat(600),
+    });
+    expect(ok).toMatchObject({ ok: true });
+    const over = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "😀".repeat(601),
+    });
+    expect(over).toMatchObject({ ok: false, error: expect.stringMatching(/600 character limit/) });
+  });
+
+  it("refuses files from it, and stores nothing", async () => {
+    const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
+    const sent = await messageBot(harness.deps, run, sender, {
+      bot_id: "bot-target",
+      message: "hello",
+      files: [
+        {
+          kind: "file",
+          artifactId: "artifact-1",
+          name: "notes.txt",
+          mimeType: "text/plain",
+          size: 5,
+        },
+      ],
+    });
+    expect(sent).toMatchObject({ ok: false, error: expect.stringMatching(/cannot send files/) });
+    expect(harness.tx.message.create).not.toHaveBeenCalled();
+  });
+
   it("counts the trimmed text, as the general limit does", async () => {
     const harness = deps({ bots: targets, senderRecipients: ["bot-target"] });
     const sent = await messageBot(harness.deps, run, sender, {

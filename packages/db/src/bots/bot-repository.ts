@@ -478,6 +478,10 @@ export function createRepos(
         modelId?: string | null;
         thinkingLevel?: string | null;
         disabledBuiltinTools?: string[];
+        /** The per-bot limits; a child created without them takes its parent's. */
+        enabledBuiltinTools?: string[] | null;
+        messageBotRecipients?: string[] | null;
+        chatHistoryRetentionDays?: number | null;
         initialMessage?: {
           role: "user" | "bot" | "system";
           blocks: MessageBlock[];
@@ -494,6 +498,9 @@ export function createRepos(
       let modelId = input.modelId ?? null;
       let thinkingLevel = input.thinkingLevel ?? null;
       let disabledBuiltinTools = input.disabledBuiltinTools ?? [];
+      let enabledBuiltinTools = input.enabledBuiltinTools ?? null;
+      let messageBotRecipients = input.messageBotRecipients ?? null;
+      let chatHistoryRetentionDays = input.chatHistoryRetentionDays ?? null;
       if (input.parentBotId) {
         const parent = await prisma.bot.findFirst({
           where: {
@@ -510,6 +517,13 @@ export function createRepos(
         if (input.disabledBuiltinTools === undefined) {
           disabledBuiltinTools = parent.disabledBuiltinTools;
         }
+        // A child never has fewer limits than the bot that made it.
+        if (input.enabledBuiltinTools === undefined)
+          enabledBuiltinTools = storedLimitList(parent.enabledBuiltinTools);
+        if (input.messageBotRecipients === undefined)
+          messageBotRecipients = storedLimitList(parent.messageBotRecipients);
+        if (input.chatHistoryRetentionDays === undefined)
+          chatHistoryRetentionDays = parent.chatHistoryRetentionDays ?? null;
       }
       const computerMode = input.computerMode ?? resolveDefaultComputerMode();
       const settings = await prisma.deploymentSettings.findUnique({ where: { id: "default" } });
@@ -590,6 +604,10 @@ export function createRepos(
               modelId,
               thinkingLevel,
               disabledBuiltinTools,
+              // Left out, a list column stays NULL: no limit.
+              ...(enabledBuiltinTools ? { enabledBuiltinTools } : {}),
+              ...(messageBotRecipients ? { messageBotRecipients } : {}),
+              chatHistoryRetentionDays,
             },
           });
           const thread = await tx.thread.create({

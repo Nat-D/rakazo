@@ -81,6 +81,10 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     modelId: z.string().nullable(),
     thinkingLevel: z.string().nullable(),
     disabledBuiltinTools: z.array(z.string()),
+    // Older exports have none of the per-bot limits.
+    enabledBuiltinTools: z.array(z.string()).nullable().default(null),
+    messageBotRecipients: z.array(Id).nullable().default(null),
+    chatHistoryRetentionDays: z.number().int().positive().nullable().default(null),
     teamChatAmbientEnabled: z.boolean(),
     teamChatRules: z.string(),
     crossSpaceCommunication: z.boolean(),

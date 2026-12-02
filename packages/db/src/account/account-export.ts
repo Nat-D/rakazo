@@ -1,5 +1,5 @@
 import type { AccountExportManifest, AccountExportRecord } from "@rakazo/contracts";
-import { PageIconColorSchema } from "@rakazo/contracts";
+import { PageIconColorSchema, storedLimitList } from "@rakazo/contracts";
 import type { Prisma, PrismaClient } from "../database/client.js";
 import { runAsTenant } from "../database/row-security.js";
 
@@ -163,6 +163,10 @@ async function* spaceRecords(
       modelId: bot.modelId,
       thinkingLevel: bot.thinkingLevel,
       disabledBuiltinTools: bot.disabledBuiltinTools,
+      enabledBuiltinTools: storedLimitList(bot.enabledBuiltinTools),
+      // Only bots in this export can be named; the import maps them to their new ids.
+      messageBotRecipients: storedLimitList(bot.messageBotRecipients),
+      chatHistoryRetentionDays: bot.chatHistoryRetentionDays,
       teamChatAmbientEnabled: bot.teamChatAmbientEnabled,
       teamChatRules: bot.teamChatRules,
       crossSpaceCommunication: bot.crossSpaceCommunication,

@@ -63,6 +63,9 @@ const botRecord = (id: string): Extract<AccountExportRecord, { type: "bot" }> =>
   modelId: null,
   thinkingLevel: null,
   disabledBuiltinTools: [],
+  enabledBuiltinTools: null,
+  messageBotRecipients: null,
+  chatHistoryRetentionDays: null,
   teamChatAmbientEnabled: false,
   teamChatRules: "",
   crossSpaceCommunication: false,
@@ -156,6 +159,31 @@ describe("account export archive", () => {
     });
     const { dailyCheckIns: _dailyCheckIns, ...olderRecord } = botRecord("bot-1");
     expect(AccountExportRecordSchema.parse(olderRecord)).toMatchObject({ dailyCheckIns: true });
+  });
+
+  it("keeps a bot's limits, and reads an archive from before them as unlimited", () => {
+    const limited = {
+      ...botRecord("bot-1"),
+      enabledBuiltinTools: ["message_bot"],
+      messageBotRecipients: ["bot-2"],
+      chatHistoryRetentionDays: 7,
+    };
+    expect(AccountExportRecordSchema.parse(limited)).toMatchObject({
+      enabledBuiltinTools: ["message_bot"],
+      messageBotRecipients: ["bot-2"],
+      chatHistoryRetentionDays: 7,
+    });
+    const {
+      enabledBuiltinTools: _tools,
+      messageBotRecipients: _recipients,
+      chatHistoryRetentionDays: _days,
+      ...olderRecord
+    } = botRecord("bot-1");
+    expect(AccountExportRecordSchema.parse(olderRecord)).toMatchObject({
+      enabledBuiltinTools: null,
+      messageBotRecipients: null,
+      chatHistoryRetentionDays: null,
+    });
   });
 
   it("streams manifest, then each space's records, artifacts and homes", async () => {

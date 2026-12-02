@@ -132,6 +132,27 @@ describe("group handoff ownership", () => {
     );
   });
 
+  it("refuses a handoff to a member that accepts no bot messages, and starts no run", async () => {
+    const { deps, tx, messageCreate, runCreate } = harness([
+      { kind: "text", text: "user request" },
+    ]);
+    tx.chatGroup.findFirst.mockResolvedValueOnce({
+      id: "group-1",
+      name: "Project",
+      thread: { id: run.threadId },
+      members: [
+        { bot: { id: "bot-a", name: "A" } },
+        { bot: { id: "bot-b", name: "Intake", messageBotRecipients: ["bot-a"] } },
+      ],
+    } as never);
+
+    await expect(
+      handoffToGroupBot(deps as never, run, "group-1", { bot_id: "bot-b", message: "Take this" }),
+    ).resolves.toEqual({ error: "Intake does not accept bot messages" });
+    expect(messageCreate).not.toHaveBeenCalled();
+    expect(runCreate).not.toHaveBeenCalled();
+  });
+
   it("does not hand off from an attempt a newer claim superseded", async () => {
     const { deps, runCreate, tx } = harness([{ kind: "text", text: "user request" }]);
     tx.run.findUnique.mockResolvedValue({

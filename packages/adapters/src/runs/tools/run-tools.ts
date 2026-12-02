@@ -1,4 +1,5 @@
 import type { AgentToolExecutionObserver } from "@rakazo/adapter-kit";
+import { storedLimitList } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, toolResultTaintsRun } from "@rakazo/core";
 import {
   isInternalTermination,
@@ -228,6 +229,12 @@ async function dispatchTool(
     }
     return refused;
   };
+  // A bot with an allow-list runs only the names on it. Offering is filtered too, but a runtime
+  // can still emit any name, so this is the limit; a catalog call is checked again once resolved.
+  const allowList = storedLimitList(ctx.bot.enabledBuiltinTools);
+  const notAllowed = (tool: string) =>
+    refusal("tool_not_offered", `${tool} is not available to this bot.`);
+  if (allowList && !allowList.includes(name)) return refuse(notAllowed(name));
   if (!strategicInitiativeToolAllowed(name, ctx.run)) {
     return refuse(
       refusal(
@@ -281,6 +288,9 @@ async function dispatchTool(
   }
   const request = await resolveToolRequest(ctx, name, args, executionId);
   if ("error" in request) return refuse(request);
+  if (request.catalogRemapped && allowList && !allowList.includes(request.name)) {
+    return refuse(notAllowed(request.name), request.name);
+  }
   // A catalog call resolves to a connector tool after the checks above; one named like a local
   // tool (message_agent, cloud_agent_*, ...) would otherwise run that local handler instead.
   if (request.catalogRemapped && toolHandler(request.name) !== connectorTool) {

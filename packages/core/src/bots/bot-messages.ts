@@ -8,12 +8,18 @@ export const BOT_MESSAGE_TOO_LONG = `message exceeds the ${BOT_MESSAGE_MAX_LENGT
 
 /**
  * The most a bot with a recipient list (`messageBotRecipients`) may send in one message. A longer
- * text is rejected, not cut, so nothing of it reaches the recipient. Counted as `message.length`
- * after trimming, as BOT_MESSAGE_MAX_LENGTH is.
+ * text is rejected, not cut, so nothing of it reaches the recipient.
  */
 export const RESTRICTED_BOT_MESSAGE_MAX_LENGTH = 600;
 
 export const RESTRICTED_BOT_MESSAGE_TOO_LONG = `message exceeds the ${RESTRICTED_BOT_MESSAGE_MAX_LENGTH} character limit for this bot. Nothing was sent. Send a shorter summary.`;
+
+export const RESTRICTED_BOT_MESSAGE_FILES = "this bot cannot send files. Nothing was sent.";
+
+/** Over the restricted cap, counted in characters (code points), so an emoji counts once. */
+export function restrictedBotMessageTooLong(trimmed: string): boolean {
+  return [...trimmed].length > RESTRICTED_BOT_MESSAGE_MAX_LENGTH;
+}
 
 /**
  * How many bot-started deliveries may chain before the next one is refused. Messaging is

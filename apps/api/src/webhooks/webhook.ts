@@ -1,4 +1,5 @@
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
+import { storedLimitList } from "@rakazo/contracts";
 import { hasValidBearerToken } from "@rakazo/core/node/secrets-guard";
 import { getLogger } from "@rakazo/logging";
 import type { Hono } from "hono";
@@ -44,13 +45,18 @@ export type WebhookLimits = { perMinute?: number; perDay?: number; now?: () => n
 export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps, limits: WebhookLimits = {}) {
   const secretCache: WebhookSecretCache = new Map();
   // Fixed windows per bot, counted after the key is checked, so only a holder of a bot's key can
-  // spend its budget. 0 turns a limit off.
+  // spend its budget. They apply only to a bot with a recipient list (one that takes outside text
+  // and may only pass on a short fyi), so every other bot's webhook stays unlimited. 0 turns a
+  // limit off.
   const perMinute =
     limits.perMinute ??
-    requestLimitFromEnv("WEBHOOK_BOT_MAX_PER_MINUTE", WEBHOOK_PER_BOT_PER_MINUTE_DEFAULT);
+    requestLimitFromEnv(
+      "WEBHOOK_RESTRICTED_BOT_MAX_PER_MINUTE",
+      WEBHOOK_PER_BOT_PER_MINUTE_DEFAULT,
+    );
   const perDay =
     limits.perDay ??
-    requestLimitFromEnv("WEBHOOK_BOT_MAX_PER_DAY", WEBHOOK_PER_BOT_PER_DAY_DEFAULT);
+    requestLimitFromEnv("WEBHOOK_RESTRICTED_BOT_MAX_PER_DAY", WEBHOOK_PER_BOT_PER_DAY_DEFAULT);
   const minuteCounts = windowCounter(MINUTE_MS, limits.now);
   const dayCounts = windowCounter(DAY_MS, limits.now);
 
@@ -95,9 +101,12 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps, limits: Web
       return unauthorized();
     }
 
+    // Every authenticated request counts, a refused one and a retried Idempotency-Key included:
+    // the caps bound what a key holder can send, so a sender stuck retrying uses up its day too.
+    const capped = storedLimitList(target.bot.messageBotRecipients) !== null;
     const botKey = `bot:${target.bot.id}`;
-    const minuteCount = perMinute > 0 ? minuteCounts(botKey) : 0;
-    const dayCount = perDay > 0 ? dayCounts(botKey) : 0;
+    const minuteCount = capped && perMinute > 0 ? minuteCounts(botKey) : 0;
+    const dayCount = capped && perDay > 0 ? dayCounts(botKey) : 0;
     if ((perMinute > 0 && minuteCount > perMinute) || (perDay > 0 && dayCount > perDay)) {
       const overDay = perDay > 0 && dayCount > perDay;
       getLogger().warn("webhook.bot_rate_limited", {

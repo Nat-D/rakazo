@@ -48,6 +48,8 @@ export type WebhookTarget = {
     spaceId: string;
     userId: string;
     webhookSecretId: string;
+    /** Its `messageBotRecipients`: a bot with one takes outside text and gets the per-bot caps. */
+    messageBotRecipients?: unknown;
   };
   threadId: string;
   expected: string;
@@ -175,6 +177,7 @@ export async function loadWebhookTarget(
       spaceId: true,
       userId: true,
       webhookSecretId: true,
+      messageBotRecipients: true,
       thread: { select: { id: true } },
     },
   });
@@ -219,6 +222,7 @@ export async function loadWebhookTarget(
       spaceId: bot.spaceId,
       userId: bot.userId,
       webhookSecretId: bot.webhookSecretId,
+      messageBotRecipients: bot.messageBotRecipients,
     },
     threadId: bot.thread.id,
     expected,

@@ -643,7 +643,7 @@ it("finds incoming calls independently of the sidebar message window", async () 
 });
 
 describe("createRepos.createBot computer", () => {
-  function createFakePrisma() {
+  function createFakePrisma(parent: Record<string, unknown> | null = null) {
     const upserts: string[] = [];
     let computer = { id: "", scope: "team" };
     const tx = {
@@ -674,10 +674,11 @@ describe("createRepos.createBot computer", () => {
       memoryDocument: { create: vi.fn(async () => ({})) },
     };
     const prisma = {
+      bot: { findFirst: vi.fn(async () => parent) },
       deploymentSettings: { findUnique: vi.fn(async () => null) },
       $transaction: vi.fn(async (run: (client: typeof tx) => Promise<unknown>) => run(tx)),
     };
-    return { prisma: prisma as unknown as PrismaClient, upserts };
+    return { prisma: prisma as unknown as PrismaClient, upserts, tx };
   }
 
   const input = { name: "Helper", description: "", instructions: "", notifyOnFinish: true };
@@ -713,5 +714,47 @@ describe("createRepos.createBot computer", () => {
 
   it("rejects an unknown default", async () => {
     await expect(create("shared")).rejects.toThrow("COMPUTER_DEFAULT_MODE");
+  });
+
+  const createdData = (tx: { bot: { create: ReturnType<typeof vi.fn> } }) =>
+    (tx.bot.create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+
+  it("gives a child its parent's per-bot limits", async () => {
+    const { prisma, tx } = createFakePrisma({
+      ...baseBot,
+      enabledBuiltinTools: ["message_bot"],
+      messageBotRecipients: ["bot-chief"],
+      chatHistoryRetentionDays: 7,
+    });
+    await createRepos(prisma).createBot(actor, { ...input, parentBotId: "bot-parent" });
+    expect(createdData(tx)).toMatchObject({
+      enabledBuiltinTools: ["message_bot"],
+      messageBotRecipients: ["bot-chief"],
+      chatHistoryRetentionDays: 7,
+    });
+  });
+
+  it("keeps a parent's damaged list a limit that allows nothing", async () => {
+    const { prisma, tx } = createFakePrisma({ ...baseBot, enabledBuiltinTools: "message_bot" });
+    await createRepos(prisma).createBot(actor, { ...input, parentBotId: "bot-parent" });
+    expect(createdData(tx)).toMatchObject({ enabledBuiltinTools: [] });
+  });
+
+  it("writes the limits it is given, and none for a bot without them", async () => {
+    const limited = createFakePrisma();
+    await createRepos(limited.prisma).createBot(actor, {
+      ...input,
+      enabledBuiltinTools: ["message_bot"],
+      messageBotRecipients: [],
+    });
+    expect(createdData(limited.tx)).toMatchObject({
+      enabledBuiltinTools: ["message_bot"],
+      messageBotRecipients: [],
+    });
+    const plain = createFakePrisma();
+    await createRepos(plain.prisma).createBot(actor, input);
+    expect(createdData(plain.tx)).not.toHaveProperty("enabledBuiltinTools");
+    expect(createdData(plain.tx)).not.toHaveProperty("messageBotRecipients");
+    expect(createdData(plain.tx)).toMatchObject({ chatHistoryRetentionDays: null });
   });
 });

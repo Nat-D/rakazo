@@ -329,6 +329,8 @@ class SpaceImport {
   readonly seenPageVersions = new Set<string>();
   readonly artifacts = new Map<string, PendingArtifact>();
   readonly parentLinks: Array<{ botId: string; parentBotId: string }> = [];
+  /** Recipient lists to point at the imported bots once every bot exists. */
+  readonly recipientLinks: Array<{ botId: string; recipientIds: string[] }> = [];
   readonly homes = new Map<string, string>();
   readonly receivedArtifacts = new Set<string>();
   readonly receivedHomeFiles = new Set<string>();
@@ -579,6 +581,11 @@ class AccountImporter implements ArchiveSink {
         const parentBotId = space.ids.get(link.parentBotId);
         if (parentBotId)
           await prisma.bot.update({ where: { id: link.botId }, data: { parentBotId } });
+      }
+      // A recipient that was not imported is dropped; the list stays a limit either way.
+      for (const link of space.recipientLinks) {
+        const messageBotRecipients = link.recipientIds.flatMap((id) => space.ids.get(id) ?? []);
+        await prisma.bot.update({ where: { id: link.botId }, data: { messageBotRecipients } });
       }
       if (space.boardId)
         await prisma.board.update({
@@ -907,6 +914,10 @@ class AccountImporter implements ArchiveSink {
       avatarFamily: organicAvatarFamily(record.id),
       ...carriedBotModelPin(record),
       disabledBuiltinTools: record.disabledBuiltinTools,
+      enabledBuiltinTools: record.enabledBuiltinTools,
+      // Limited to no bot until the recipients' new ids are known.
+      messageBotRecipients: record.messageBotRecipients ? [] : null,
+      chatHistoryRetentionDays: record.chatHistoryRetentionDays,
       seed: async (tx, botId) => {
         await tx.bot.update({
           where: { id: botId },
@@ -945,6 +956,8 @@ class AccountImporter implements ArchiveSink {
     });
     if (record.parentBotId)
       space.parentLinks.push({ botId: bot.id, parentBotId: record.parentBotId });
+    if (record.messageBotRecipients?.length)
+      space.recipientLinks.push({ botId: bot.id, recipientIds: record.messageBotRecipients });
   }
 
   private async writeMessages(space: SpaceImport) {
