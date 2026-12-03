@@ -59,6 +59,12 @@ describe("bots sidebar width preference", () => {
     }
   });
 
+  it("keeps the sidebar within a third of a tablet", () => {
+    expect(maximumBotsSidebarWidth(800, true)).toBe(266);
+    expect(maximumBotsSidebarWidth(1024, true)).toBe(341);
+    expect(maximumBotsSidebarWidth(800, false)).toBe(480);
+  });
+
   it("allows resizing without storage access", () => {
     vi.stubGlobal("localStorage", {
       getItem() {
