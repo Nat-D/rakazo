@@ -39,10 +39,19 @@ jobs:
           node-version: 24
       # pnpm reads its own multi-document lockfile. No dependency installation or lifecycle
       # scripts are needed. Include build/release dependencies as well as production ones.
+      #
+      # Fork-only relaxation chosen by Nat: on forks (e.g. Nat-D/rakazo) the audit warns instead
+      # of failing, because of advisories inherited from upstream. Upstream elie222/rakazo still
+      # enforces it. continue-on-error is on the step (not the job) so the check run succeeds.
       - name: Audit workspace dependencies
+        id: audit
+        continue-on-error: ${{ github.repository != 'elie222/rakazo' }}
         run: |
           pnpm audit --audit-level high --json > dependency-audit.json
           node scripts/checks/dependency-audit.mjs dependency-audit.json
+      - name: Warn about audit findings
+        if: steps.audit.outcome == 'failure'
+        run: echo "::warning title=Dependency audit::The dependency audit found high/critical advisories. The full report is in the dependency-audit artifact."
       - name: Retain complete audit
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
