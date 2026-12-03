@@ -20,6 +20,23 @@
   }
 }
 
+/* Tablets (touch, 700-1200px wide) get the desktop layout at desktop type sizes, which reads small
+   at arm's length. Raise the whole scale one step here, the one place every text size comes from.
+   Phones (narrower or short landscape) and fine-pointer desktops keep the base scale. */
+@media (pointer: coarse) and (min-width: 43.75rem) and (max-width: 75rem) and (min-height: 31.25rem) {
+  :root {
+    --text-caption: 12px;
+    --text-label: 13px;
+    --text-body-sm: 14px;
+    --text-body-sm--line-height: 20px;
+    --text-body: 15px;
+    --text-body--line-height: 22px;
+    --text-body-lg: 16px;
+    --text-body-lg--line-height: 24px;
+    --text-heading3: 18px;
+  }
+}
+
 html,
 body,
 #root {
