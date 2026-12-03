@@ -24,6 +24,7 @@ import { startBackgroundHelper } from "../../tasks/background-helpers.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   canPostLongTaskHeadsUp,
+  canPostUnwatchedUpdate,
   canPublishDurableProgress,
   flushProgress,
   publishInterimMessage,
@@ -317,7 +318,8 @@ export const messagingTools: ToolHandlers = {
       !repeat &&
       ctx.replyMode === "chat" &&
       !canPublishDurableProgress(reply) &&
-      !canPostLongTaskHeadsUp(ctx)
+      !canPostLongTaskHeadsUp(ctx) &&
+      !canPostUnwatchedUpdate(ctx)
     ) {
       reply.workingNotes.length = 0;
       reply.lastDiscardedMidTurnNarration = text;
