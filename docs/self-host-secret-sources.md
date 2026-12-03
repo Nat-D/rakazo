@@ -12,7 +12,7 @@ or MCP credentials in the app.
 
 ## How a source is read
 
-Phase 1 has one kind of source, `ssh_file`: one file read over SFTP from another host.
+Phase 1 has two kinds of source: `ssh_file`, one file read over SFTP from another host, and `local_file`, one file read from a directory on the API and worker host (no SSH).
 
 - The API and worker connect with a dedicated key, check the host's key against a pinned
   fingerprint (no trust on first use), open the file over the SFTP subsystem only, and close the
@@ -117,6 +117,17 @@ Write a JSON file readable by the API and worker, and name it with `SECRET_SOURC
   List bots that were created by hand there.
 - `allowedUses` picks `webhook_secret`, `mcp_credential` or both. `allowedOrigins` lists the MCP
   endpoint origins (`https://host:port`, nothing after it) a value may be sent to.
+
+A `local_file` source swaps the `transport` for a directory, for example `/etc/rakazo/secrets`:
+
+```json
+"transport": { "kind": "local_file", "directory": "/etc/rakazo/secrets" }
+```
+
+The directory must be absolute and readable by the API and worker user, and writable only by its
+owner (a group- or world-writable directory logs `secret_sources.directory_writable`). Keys name files
+under it. Symlinks that lead outside the directory, directories, pipes and files over 16 KiB are
+refused. The `ssh_file` steps above are not needed for it.
 
 The file is read when the API and worker start. If it is missing or does not match this shape, the
 feature stays off and the log says why (`secret_sources.unreadable` or `secret_sources.invalid`).

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import type { SecretRefUse } from "@rakazo/contracts";
 import { SecretRefUseSchema, SecretSourceName } from "@rakazo/contracts";
 import { getLogger } from "@rakazo/logging";
@@ -34,6 +34,15 @@ const SshFileSourceSchema = z.strictObject({
 });
 export type SshFileSourceTransport = z.infer<typeof SshFileSourceSchema>;
 
+const LocalFileSourceSchema = z.strictObject({
+  kind: z.literal("local_file"),
+  /** An absolute path to a directory the API and worker user can read; keys are joined to it. */
+  directory: z.string().startsWith("/"),
+});
+export type LocalFileSourceTransport = z.infer<typeof LocalFileSourceSchema>;
+
+const TransportSchema = z.discriminatedUnion("kind", [SshFileSourceSchema, LocalFileSourceSchema]);
+
 const Origin = z.string().refine((value) => {
   try {
     const url = new URL(value);
@@ -48,7 +57,7 @@ const SecretSourceConfigSchema = z.strictObject({
   /** The one user who owns the source, and the one Space it is used in. */
   userId: z.string().min(1).max(128),
   spaceId: z.string().min(1).max(128),
-  transport: SshFileSourceSchema,
+  transport: TransportSchema,
   allowedUses: z.array(SecretRefUseSchema).min(1),
   /** For an MCP credential: the endpoint origins a value may be sent to. */
   allowedOrigins: z.array(Origin).default([]),
@@ -92,6 +101,12 @@ async function readThroughTransport(
   key: string,
   signal: AbortSignal,
 ): Promise<Uint8Array> {
+  if (source.transport.kind === "local_file") {
+    const { readLocalFile } = await import(
+      "../../providers/secret-source/local-file/local-file-secret-source.js"
+    );
+    return readLocalFile(source.transport, key, signal);
+  }
   // Only a deployment that declares an SSH source loads the SSH client.
   const { readSshFile } = await import(
     "../../providers/secret-source/ssh-file/ssh-file-secret-source.js"
@@ -125,7 +140,20 @@ export function loadSecretSources(path: string | undefined): SecretSources | und
     });
     return undefined;
   }
+  for (const source of checked.data.sources) warnIfDirectoryWritable(source);
   return createSecretSources(checked.data.sources);
+}
+
+/** A local directory that others can write to lets them plant or swap secrets: warn, don't fail. */
+function warnIfDirectoryWritable(source: SecretSourceConfig) {
+  if (source.transport.kind !== "local_file") return;
+  try {
+    if (statSync(source.transport.directory).mode & 0o022) {
+      getLogger().warn("secret_sources.directory_writable", { "secret_source.name": source.name });
+    }
+  } catch {
+    // A missing directory shows up as a failed read, with its own code.
+  }
 }
 
 export function sourceAllowsUse(source: SecretSourceConfig, use: SecretRefUse): boolean {
