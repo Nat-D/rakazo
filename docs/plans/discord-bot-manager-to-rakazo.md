@@ -8,13 +8,13 @@ traffic this plan forwards), requested revisions 2, 3 and 4 on 2026-12-01, after
 
 ## What changed since revision 3
 
-| Review finding (30e2a2eec3f3) | Now |
-| --- | --- |
+| Review finding (30e2a2eec3f3)            | Now                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Discord text reaches a full Chief run | The path is named: Discord text, then the intake model, then a `fyi`, then a full Chief / Pins Lead run with all its tools. Nat decided on 1 Dec 2026 (21:56) to keep the wake, with a **hard 600-character cap in code**. Phase 0b now **rejects** a longer message from a `messageBotRecipients` bot, and this is tested. The path is in the risks table as a residual risk Nat accepted, and the rejected alternatives are recorded. See "Decision: capped wake". |
-| 2. Ceiling cannot tell the listener | The pre-auth ceiling moves into the `inboundOnly` wrapper that only the 3101 server uses (`apps/api/src/index.ts:42`, defined in `apps/api/src/http/inbound-ingress.ts`). Requests on 3100 never pass through it. The per-bot cap stays in `mountWebhookHttpRoutes`. |
-| 3. Push recipients | The needs-Nat push goes to **every member** of the intake bot's Space (`run-notifications.ts:99-106`), not only Nat. Stated in "Notify Nat"; Open question 2 asks who else is in Space `3dbe3288a95b6eb65bfde2584bd7bbba`. |
-| 4. Failure notice reason | `deliverWebhookEvent` sets no `routineId`, so a failed intake run's notice is gated by the bot's `notifyOnFinish`, not by the routine's notify flag. The row, the settings table and a test now say so. |
-| 5. Intake run backlog | Webhook messages never steer a busy run (`messageSteersRun`, `packages/core/src/runs/run-state.ts:196-206`), so deliveries queue in the one intake thread. The per-bot minute cap is lowered to what one thread can finish in a minute (6/min proposed), which bounds the queue at about 12 runs and about 2 minutes of delay. The manager filter keeps normal volume far below that. See "Intake backlog". |
+| 2. Ceiling cannot tell the listener      | The pre-auth ceiling moves into the `inboundOnly` wrapper that only the 3101 server uses (`apps/api/src/index.ts:42`, defined in `apps/api/src/http/inbound-ingress.ts`). Requests on 3100 never pass through it. The per-bot cap stays in `mountWebhookHttpRoutes`.                                                                                                                                                                                                 |
+| 3. Push recipients                       | The needs-Nat push goes to **every member** of the intake bot's Space (`run-notifications.ts:99-106`), not only Nat. Stated in "Notify Nat"; Open question 2 asks who else is in Space `3dbe3288a95b6eb65bfde2584bd7bbba`.                                                                                                                                                                                                                                           |
+| 4. Failure notice reason                 | `deliverWebhookEvent` sets no `routineId`, so a failed intake run's notice is gated by the bot's `notifyOnFinish`, not by the routine's notify flag. The row, the settings table and a test now say so.                                                                                                                                                                                                                                                              |
+| 5. Intake run backlog                    | Webhook messages never steer a busy run (`messageSteersRun`, `packages/core/src/runs/run-state.ts:196-206`), so deliveries queue in the one intake thread. The per-bot minute cap is lowered to what one thread can finish in a minute (6/min proposed), which bounds the queue at about 12 runs and about 2 minutes of delay. The manager filter keeps normal volume far below that. See "Intake backlog".                                                          |
 
 The reviewer of 30e2a2eec3f3 confirmed these as accurate, and they are kept unchanged: the webhook
 route's 64 KiB cap before lookup, the uniform 401 and `ignored` without an active routine; one `webhook`
@@ -26,20 +26,20 @@ provider publishing `/`; the `webhooks check` probe lines; `disabledBuiltinToolS
 
 ## What changed in revision 3
 
-| Review finding (28f9c3d24cb3) | Now |
-| --- | --- |
-| 1. "Notify" did not push | The **intake bot** pushes. A needs-Nat run ends with the summary as its final text, and **Notify when done** is on for the intake bot. A webhook run that ends with text marks the chat unread and calls `notifyRun`. FYI/noise runs end with `NO_RESPONSE`, which does neither. See "Notify Nat". |
-| 2. Auto-return into the intake thread | The intake bot sends anything it passes to Chief / Pins Lead with intent **`fyi`**, so `requesterBotId` returns nothing and nothing comes back. Phase 0 makes this hold in code, whatever the model writes. The run counts are corrected. See "No return path" and "Runs per event". |
-| 3. Deny-list goes stale | Phase 0 adds an **allow-list** (`enabledBuiltinTools`). A tool that upstream adds later stays off. The check script is dropped. |
-| 4. Recipient allow-list optional | It is now a **hard go-live precondition**. |
-| 5. Space not stated | Each intake bot is in its destination's Space. Cross-space communication is off. |
-| 6. Shared flood ceiling | The pre-auth ceiling counts per **listener** and applies only on the public 3101 listener. Within 3101 it is shared by every bot's webhook, and the plan says so. |
-| 7. `manual` always reports "published" | Verification and rollback use only the two **probe lines** (or `reaches` / `refuses` in `--json`). |
-| 8. Built-in `tailscale` provider not discussed | The plan explains why it is rejected. See "Why not `INGRESS_PROVIDER=tailscale`". |
-| 9. Fan-out wording | Fixed: each event gives **one folded run**. |
-| 10. Key minting | `admin.js --json`, `.key` extracted with no printing. The key goes alone in a `0600` file under `agent-tokens/`, and the URL goes in a separate file. |
-| 11. Thread history | Retention of **7 days** for the intake threads (Phase 0, per bot). The pruner also drops the compaction summary. Compaction stays at its defaults. See "Intake thread history". |
-| 12. Line 5 | Corrected above. |
+| Review finding (28f9c3d24cb3)                  | Now                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. "Notify" did not push                       | The **intake bot** pushes. A needs-Nat run ends with the summary as its final text, and **Notify when done** is on for the intake bot. A webhook run that ends with text marks the chat unread and calls `notifyRun`. FYI/noise runs end with `NO_RESPONSE`, which does neither. See "Notify Nat". |
+| 2. Auto-return into the intake thread          | The intake bot sends anything it passes to Chief / Pins Lead with intent **`fyi`**, so `requesterBotId` returns nothing and nothing comes back. Phase 0 makes this hold in code, whatever the model writes. The run counts are corrected. See "No return path" and "Runs per event".               |
+| 3. Deny-list goes stale                        | Phase 0 adds an **allow-list** (`enabledBuiltinTools`). A tool that upstream adds later stays off. The check script is dropped.                                                                                                                                                                    |
+| 4. Recipient allow-list optional               | It is now a **hard go-live precondition**.                                                                                                                                                                                                                                                         |
+| 5. Space not stated                            | Each intake bot is in its destination's Space. Cross-space communication is off.                                                                                                                                                                                                                   |
+| 6. Shared flood ceiling                        | The pre-auth ceiling counts per **listener** and applies only on the public 3101 listener. Within 3101 it is shared by every bot's webhook, and the plan says so.                                                                                                                                  |
+| 7. `manual` always reports "published"         | Verification and rollback use only the two **probe lines** (or `reaches` / `refuses` in `--json`).                                                                                                                                                                                                 |
+| 8. Built-in `tailscale` provider not discussed | The plan explains why it is rejected. See "Why not `INGRESS_PROVIDER=tailscale`".                                                                                                                                                                                                                  |
+| 9. Fan-out wording                             | Fixed: each event gives **one folded run**.                                                                                                                                                                                                                                                        |
+| 10. Key minting                                | `admin.js --json`, `.key` extracted with no printing. The key goes alone in a `0600` file under `agent-tokens/`, and the URL goes in a separate file.                                                                                                                                              |
+| 11. Thread history                             | Retention of **7 days** for the intake threads (Phase 0, per bot). The pruner also drops the compaction summary. Compaction stays at its defaults. See "Intake thread history".                                                                                                                    |
+| 12. Line 5                                     | Corrected above.                                                                                                                                                                                                                                                                                   |
 
 The reviewer confirmed these as accurate, and they are kept unchanged: the 64 KiB cap before lookup;
 the uniform 401; `ignored` without an active `webhookEnabled` routine; the 3101 listener with eight
@@ -112,17 +112,17 @@ and leaving it off keeps them from reaching another Space through agent connecti
 
 ### Intake bot settings
 
-| Setting | Value for each intake bot |
-| --- | --- |
-| **Built-in tools allow-list** (`enabledBuiltinTools`, Phase 0) | exactly `["message_bot"]` |
-| **Bot messaging recipients** (`messageBotRecipients`, Phase 0) | exactly `[<Chief id>]` (or Pins Lead) |
-| **Manage other bots** | off |
-| **Allow cross-space bot communication** | off |
-| **Notify when done** (`notifyOnFinish`) | **on** (this is the needs-Nat push) |
-| **Chat history retention** (Phase 0, per bot) | 7 days |
-| **Memory** | private, left empty |
-| **Connected apps / MCP / computer** | none |
-| **Routine** (one per bot) | webhook on, small pinned model. Its notify flag does not gate these runs' notices (see "Runs per event") |
+| Setting                                                        | Value for each intake bot                                                                                |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Built-in tools allow-list** (`enabledBuiltinTools`, Phase 0) | exactly `["message_bot"]`                                                                                |
+| **Bot messaging recipients** (`messageBotRecipients`, Phase 0) | exactly `[<Chief id>]` (or Pins Lead)                                                                    |
+| **Manage other bots**                                          | off                                                                                                      |
+| **Allow cross-space bot communication**                        | off                                                                                                      |
+| **Notify when done** (`notifyOnFinish`)                        | **on** (this is the needs-Nat push)                                                                      |
+| **Chat history retention** (Phase 0, per bot)                  | 7 days                                                                                                   |
+| **Memory**                                                     | private, left empty                                                                                      |
+| **Connected apps / MCP / computer**                            | none                                                                                                     |
+| **Routine** (one per bot)                                      | webhook on, small pinned model. Its notify flag does not gate these runs' notices (see "Runs per event") |
 
 ## Phase 0: small Rakazo code PRs, all required before go-live
 
@@ -137,6 +137,7 @@ off for the intake bots without anyone running anything. Null keeps today's beha
 
 **0b. Send-only bot messaging.** Add a nullable per-bot `messageBotRecipients: string[]`. When it is set
 on a bot, `messageBot()` enforces four things:
+
 1. The recipient must be on the list. Any other bot gets an error, and no run starts.
 2. The intent is forced to `fyi`, whatever the model passed.
 3. The bot itself **accepts no bot messages**. A `message_bot` to it from any bot (including the
@@ -156,6 +157,7 @@ Discord-steered intake run can put in front of Chief (see "Decision: capped wake
 **0c. Webhook limits** (in-memory fixed window, no new dependency, env-configurable). The 3100 and 3101
 servers share one app, so the code that handles a route cannot tell which listener a request came in on.
 The two limits therefore live in different places:
+
 - **Pre-auth ceiling, in the `inboundOnly` wrapper:** `inboundOnly(app.fetch)` is used only for the 3101
   server (`apps/api/src/index.ts:42`); it is defined in `apps/api/src/http/inbound-ingress.ts`. The
   ceiling (600 requests/minute) is counted there, after the wrapper's own route check (paths it 404s cost
@@ -236,14 +238,14 @@ the inbound message with `markUnread: false` (`:281`), so Chief's run never reac
 
 ## Runs per event
 
-| Event | Intake runs | Chief / Pins Lead runs | Pushes to Nat |
-| --- | --- | --- | --- |
-| Filtered by the manager | 0 | 0 | 0 |
-| No routine active, or over a limit | 0 | 0 | 0 |
-| Duplicate `Idempotency-Key` | 0 | 0 | 0 |
-| FYI / noise | 1 (small pinned model) | 0 | 0 |
-| Needs Nat | 1 | 1 (`fyi`, destination's model, no return) | 1 (from the intake bot) |
-| Intake run fails | 1 | 0 | 1 failure notice to the run's user, if `notifyOnFinish` is on |
+| Event                              | Intake runs            | Chief / Pins Lead runs                    | Pushes to Nat                                                 |
+| ---------------------------------- | ---------------------- | ----------------------------------------- | ------------------------------------------------------------- |
+| Filtered by the manager            | 0                      | 0                                         | 0                                                             |
+| No routine active, or over a limit | 0                      | 0                                         | 0                                                             |
+| Duplicate `Idempotency-Key`        | 0                      | 0                                         | 0                                                             |
+| FYI / noise                        | 1 (small pinned model) | 0                                         | 0                                                             |
+| Needs Nat                          | 1                      | 1 (`fyi`, destination's model, no return) | 1 (from the intake bot)                                       |
+| Intake run fails                   | 1                      | 0                                         | 1 failure notice to the run's user, if `notifyOnFinish` is on |
 
 The failure notice is gated by the intake bot's `notifyOnFinish`, not the routine's notify flag:
 `deliverWebhookEvent` sets no `routineId` on the run, so `runNotice` never reads the routine
@@ -303,6 +305,7 @@ An attacker who can post in a Discord channel the manager forwards can therefore
 a privileged agent's turn, in two steps.
 
 **Mitigations:**
+
 1. **Hard cap of 600 characters, in code** (0b point 4). A longer message is rejected and starts no run.
    Without it, the only limit was the routine prompt's "about 600 characters" and the 8,000-character
    general limit.
@@ -315,6 +318,7 @@ a privileged agent's turn, in two steps.
    from the Discord message.
 
 **Alternatives Nat did not choose** (the reason given for each is this plan's):
+
 - **Store without waking:** write the summary into Chief's thread without starting a run. Rejected:
   Chief would not act on Discord items until Nat next spoke to it, which defeats the forward.
 - **Reduced-tool run:** wake Chief with a restricted tool set for these messages. Rejected: it needs a
@@ -353,6 +357,7 @@ bots have no GitHub routine. Every other path is unmounted (404) and is refused 
 
 The built-in provider (`packages/adapters/src/providers/ingress/tailscale/tailscale-ingress.ts`) is
 rejected for this install for two reasons:
+
 1. **It publishes `/`** (`Handlers: { "/": ... }`, `publish()`): all eight inbound routes, including
    messaging, phone, email, billing and meeting webhooks. A path mount publishes one prefix. Those
    routes check their own callers, but no reason exists to expose them here.
@@ -408,6 +413,7 @@ or an issue, or put in this PR.
    creating it could mint a key.
 2. Mint each key with `--json`. Take `.key` alone into a `0600` file and the URL into a separate file.
    Print only a status word:
+
    ```bash
    umask 077
    dir=/home/nat/.config/session-hub/agent-tokens
@@ -426,6 +432,7 @@ or an issue, or put in this PR.
      console.log("created");
    ' "$dir/discord-intake-remi.webhook-key" "$dir/discord-intake-remi.webhook-url"
    ```
+
    `created` means a new key was written. If it prints `already had a key`, the bot already had a key
    whose sender is unknown. Stop and ask: **`--rotate` is never used** on a key anything already sends
    with. The command never replaces a key without `--rotate`.
@@ -445,18 +452,18 @@ or an issue, or put in this PR.
 Funnel has **no WAF, no per-IP rate limit and no body limit**, and its bandwidth limits are undisclosed.
 Only these layers stop a flood:
 
-| Layer | Limit | Protects |
-| --- | --- | --- |
-| Funnel mount | only `/api/v1/bots`; other paths 404 | Scope |
-| 3101 listener | eight inbound routes, rest 404 | Scope |
-| Body cap | 64 KiB, 413, before any lookup | Memory per request |
-| Auth | uniform 401 without the key; per-bot keys | Starting a run |
-| Phase 0c ceiling | 600/min in the `inboundOnly` wrapper (3101 only), shared by all inbound routes | DB reads under an unauthenticated flood |
-| Phase 0c per-bot cap | 6/min, 2,000/day | LLM spend for a key holder; intake queue depth |
-| Phase 0b length cap | 600 characters per bot message from an intake bot, rejected above | Text reaching Chief / Pins Lead |
-| One folded run per delivery | `deliverWebhookEvent` | Runs per event (see "Runs per event") |
-| Pinned small model | on the intake routine | Cost per intake run |
-| Manager | source filter, bounded queue, circuit breaker | Deliveries sent |
+| Layer                       | Limit                                                                          | Protects                                       |
+| --------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------- |
+| Funnel mount                | only `/api/v1/bots`; other paths 404                                           | Scope                                          |
+| 3101 listener               | eight inbound routes, rest 404                                                 | Scope                                          |
+| Body cap                    | 64 KiB, 413, before any lookup                                                 | Memory per request                             |
+| Auth                        | uniform 401 without the key; per-bot keys                                      | Starting a run                                 |
+| Phase 0c ceiling            | 600/min in the `inboundOnly` wrapper (3101 only), shared by all inbound routes | DB reads under an unauthenticated flood        |
+| Phase 0c per-bot cap        | 6/min, 2,000/day                                                               | LLM spend for a key holder; intake queue depth |
+| Phase 0b length cap         | 600 characters per bot message from an intake bot, rejected above              | Text reaching Chief / Pins Lead                |
+| One folded run per delivery | `deliverWebhookEvent`                                                          | Runs per event (see "Runs per event")          |
+| Pinned small model          | on the intake routine                                                          | Cost per intake run                            |
+| Manager                     | source filter, bounded queue, circuit breaker                                  | Deliveries sent                                |
 
 ### If a flood starts
 
@@ -494,21 +501,21 @@ Nobody but Nat touches the live checkout or `rakazo.service`. This plan does not
 
 ## Risks and containment
 
-| Risk | Containment |
-| --- | --- |
-| Discord text reaches Chief / Pins Lead | Only a `fyi` summary, needs-Nat only, at most 600 characters (0b, rejected above); no key, routine or setting on them |
+| Risk                                                                                                                                                  | Containment                                                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discord text reaches Chief / Pins Lead                                                                                                                | Only a `fyi` summary, needs-Nat only, at most 600 characters (0b, rejected above); no key, routine or setting on them                                               |
 | **Two-step injection (residual, accepted by Nat on 1 Dec 2026):** Discord text → intake model → `fyi` → full Chief / Pins Lead run with all its tools | 600-character cap in code (0b); untrusted-body `fyi` wake prompt; needs-Nat only; one recipient; no return path. Alternatives rejected: see "Decision: capped wake" |
-| Discord-derived summaries reach other Space members | Push goes to every member of the Space; Nat confirms membership (Open question 2) |
-| Needs-Nat item delayed behind a backlog | Per-bot cap ≤ one thread's throughput (about 12 queued, about 2 min); manager filter |
-| Chief's output flows back to the Discord-facing thread | `fyi` (no auto-return); 0b refuses all bot messages to intake bots |
-| Intake tool list grows after an upgrade | 0a allow-list |
-| Injected intake bot messages another bot | 0b recipient list, a go-live precondition |
-| Nat misses needs-Nat items | Push from the intake bot's own run; failure notice via `notifyOnFinish`; tested |
-| Injection persists in intake history | 7-day retention clears messages and summary; Clear chat |
-| Funnel exposes more than the route | Path mount to 3101; 3101 404s the rest; probe lines after every change |
-| Flood or cost abuse | Phase 0c; kill switches |
-| Key leak | `0600` key-only files, never printed; per-bot keys; no `--rotate` on a key in use |
-| Duplicate runs | Stable `Idempotency-Key` |
+| Discord-derived summaries reach other Space members                                                                                                   | Push goes to every member of the Space; Nat confirms membership (Open question 2)                                                                                   |
+| Needs-Nat item delayed behind a backlog                                                                                                               | Per-bot cap ≤ one thread's throughput (about 12 queued, about 2 min); manager filter                                                                                |
+| Chief's output flows back to the Discord-facing thread                                                                                                | `fyi` (no auto-return); 0b refuses all bot messages to intake bots                                                                                                  |
+| Intake tool list grows after an upgrade                                                                                                               | 0a allow-list                                                                                                                                                       |
+| Injected intake bot messages another bot                                                                                                              | 0b recipient list, a go-live precondition                                                                                                                           |
+| Nat misses needs-Nat items                                                                                                                            | Push from the intake bot's own run; failure notice via `notifyOnFinish`; tested                                                                                     |
+| Injection persists in intake history                                                                                                                  | 7-day retention clears messages and summary; Clear chat                                                                                                             |
+| Funnel exposes more than the route                                                                                                                    | Path mount to 3101; 3101 404s the rest; probe lines after every change                                                                                              |
+| Flood or cost abuse                                                                                                                                   | Phase 0c; kill switches                                                                                                                                             |
+| Key leak                                                                                                                                              | `0600` key-only files, never printed; per-bot keys; no `--rotate` on a key in use                                                                                   |
+| Duplicate runs                                                                                                                                        | Stable `Idempotency-Key`                                                                                                                                            |
 
 ## Out of scope
 
