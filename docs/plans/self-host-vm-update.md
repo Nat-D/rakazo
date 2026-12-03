@@ -1,12 +1,30 @@
 # Plan: a repeatable, checked update for Nat's self-hosted Rakazo VM
 
-Status: proposed (revision 3), waiting for review and for Nat's decisions (section 16).
+Status: proposed (revision 4), waiting for review and for Nat's decisions (section 16).
 Date: 2026-12-03.
 Scope: fork only (`Nat-D/rakazo`). Nothing in this plan goes to upstream `elie222/rakazo`.
 Nothing here is live until Nat deploys it. Writing and merging the script is not a deploy. Running
 it on the VM is a deploy.
 
-**Changes since revision 2 (`2bd416d`), after one failed and one passed plan review:**
+**Changes since revision 3 (`f3b0149`), after one failed and one passed plan review:**
+
+- A code-only rollback now **forgets** the rolled-back run's not-yet-applied deferred migrations
+  (deletes their `_deferred_migrations` rows, with the unit stopped), so the next update holds them
+  back again and a second rollback stays safe. It refuses when one of them was already applied
+  (sections 7.2 and 12). T1 and T5 run update → rollback → update → rollback.
+- The worker is identified by `/proc/<pid>/cwd` = `<root>/apps/worker`, not its command line, which
+  is the same for worker, api and supervisor (sections 5 and 9; T3 pins it).
+- `WEB_PORT`, `API_PORT` and `SUPERVISOR_PORT` must be unset or the defaults; P2 and preflight
+  refuse anything else, so the fixed ports in preflight and the smoke test are right (section 5).
+- After an interrupted run (exit 9), the next run keeps the earlier `OLD` from the `deps-untrusted`
+  marker instead of `HEAD`, so `last-run` and the rollback target stay right (section 3.1).
+- A repair run refused for due deferred migrations names `--apply-deferred` when the app is down.
+- Preflight wording for a detached `HEAD`; tracked files dirtied by `pnpm install`; P1/D1 now follow
+  from the incident, which shows `origin` is very likely already the fork.
+- Delivery: the module-graph crawler ships first, on its own (PR S); what is cut first if PR A
+  grows, and what happens if T5 step 2 fails (section 15).
+
+**Changes in revision 3 (from revision 2, `2bd416d`), after one failed and one passed plan review:**
 
 - The code-only rollback no longer detaches `HEAD`. It moves `main` back to `OLD` with
   `git reset --keep` while the unit is stopped, and records the rolled-back commit so the next
@@ -180,7 +198,7 @@ New fork-only files. Upstream has neither path, so upstream merges cannot confli
 | `scripts/self-host/self-host.test.mjs` | T1–T3 (section 11).                                            |
 | `.github/workflows/self-host.yml`      | Runs T1–T3 in CI (section 11).                                 |
 
-That is eight new files, delivered over two PRs (section 15).
+That is eight new files, delivered over three implementation PRs (section 15).
 
 The update script **stops the unit before it changes the checkout**, backs up the quiescent
 database, updates and installs, then starts the unit exactly once with
@@ -207,35 +225,44 @@ connection strings.
      holds. Any mismatch is refused.
    - **Serve and bind gate:** `RAKAZO_DEV_TAILNET` and `RAKAZO_DEV_HOST` are in the state P2
      recorded (set or not; `RAKAZO_DEV_HOST`, when set, must be a loopback address).
-     `WEB_PORT`/`API_PORT` match P2.
-   - Branch `main` (`git symbolic-ref --short HEAD`), and `git remote get-url origin` equals the
-     configured URL (P1). Neither script ever detaches `HEAD`. If someone detached it by hand, the
-     run goes ahead with `OLD` = the detached commit, nothing in the tree moves before the stop,
-     and step 6 reattaches `main` while the unit is stopped. Step 2 checks that this is possible
-     (local `main` must be an ancestor of `NEW`, else exit 3 before the stop). No message, README
+     `WEB_PORT`, `API_PORT` and `SUPERVISOR_PORT` are each unset or equal to the default
+     (5173, 3100, 7091), compared by `env-probe.mjs` without printing them. Any other value is
+     refused (P2). That is why the fixed ports below and in section 9 are correct.
+   - `HEAD` is on `main` (`git symbolic-ref --short HEAD`), or detached at a commit that `main` is
+     an ancestor of (`git merge-base --is-ancestor main HEAD`); anything else is exit 2. And
+     `git remote get-url origin` equals the configured URL (P1). Neither script ever detaches
+     `HEAD`. If someone detached it by hand, the run goes ahead with `OLD` = the detached commit,
+     nothing in the tree moves before the stop, and step 6 reattaches `main` while the unit is
+     stopped; step 2's `HEAD`-ancestor check then also covers `main`. No message, README
      line or hint ever tells anyone to run `git switch` or `git checkout` while the unit runs: under
      `tsx watch` and Vite HMR that is the half-updated stack from section 1.
    - **Rolled-back commit:** if `~/.local/state/rakazo-update/rolled-back` exists (written by
      `rollback-vm.sh`, section 12), its commit and time are printed. Step 2 acts on it.
    - **Untrusted `node_modules`:** if the `deps-untrusted` marker exists (written by exit 9, below),
      it is printed. The run goes ahead (installing is exactly the repair), but the unit is not
-     started by the trap until this run's own install and generate succeed.
+     started by the trap until this run's own install and generate succeed. The marker records
+     the `OLD` of the run that set it (for `rollback-vm.sh`, its target), the last commit the
+     database was prepared for. While the marker exists, **that** commit is this run's `OLD`, not
+     `HEAD`: it goes into `last-run`, `NEW_DEFERRED` is computed from it, the exit-5 path resets to
+     it, and a tree left on the interrupted run's `NEW` is not mistaken for a repair run. So
+     `rollback-vm.sh`'s default target stays the commit that last ran.
    - **No tracked changes:** `git status --porcelain --untracked-files=no` is empty. Untracked
      files (`.env`, `.env.bak-*`, `data/`, `backups/`) are never read, listed or changed. No
      `git clean`, `git stash -u` or `git checkout -- .`.
-   - **Ports are ours:** every listener on 5173, 3100 and 7091 (`ss -ltnpH`) belongs to a PID whose
+   - **Ports are ours:** every listener on 5173, 3100 and 7091 (`ss -ltnpH`; the defaults, which
+     the port gate above guarantees) belongs to a PID whose
      `/proc/<pid>/cgroup` contains `rakazo.service`, or there is none. A foreign holder (another
      checkout's `pnpm dev`, a hand-started Vite) is refused *now*, while the service is still up,
      instead of being found after the stop.
    - Disk: warn below 5 GiB free, fail below 2 GiB.
-1. **Record** `OLD=$(git rev-parse HEAD)` in the run log
+1. **Record** `OLD=$(git rev-parse HEAD)` (or the marker's commit, above) in the run log
    (`~/.local/state/rakazo-update/<UTC stamp>.log`, mode 0600) and in `last-run`.
 2. **Fetch, pin and pre-check** without touching the tree. This is the only fetch in the run:
    `git fetch origin main`, then **pin** `NEW=$(git rev-parse --verify 'origin/main^{commit}')`, a
    full SHA, written to the run log and `last-run`. Everything after this uses that SHA, never
    `origin/main`, so a merge that lands during the run cannot change what was analysed, backed up
-   for and installed. Then `git merge-base --is-ancestor HEAD "$NEW"`, and with a detached `HEAD`
-   also `git merge-base --is-ancestor main "$NEW"` (either fails → exit 3, nothing stopped).
+   for and installed. Then `git merge-base --is-ancestor HEAD "$NEW"` (fails → exit 3, nothing
+   stopped); with a detached `HEAD`, preflight already proved `main` is an ancestor of `HEAD`.
    - **Rolled-back commit:** if `rolled-back` names `NEW` itself, exit 2 unless
      `--allow-rolled-back` is given: `origin/main` has not moved since that commit was rolled back,
      so updating would install the same broken code. When `NEW` is a later commit (a fix was
@@ -267,7 +294,11 @@ connection strings.
      cannot keep the rules in section 7.
    - If `OLD == NEW` (a repair run) and `DUE_DEFERRED` is not empty, exit 2 unless
      `--apply-deferred` is given: a repair restart right after an update would apply that
-     update's deferred migration and end the window in which a code-only rollback is safe.
+     update's deferred migration and end the window in which a code-only rollback is safe. When
+     the app is down (`down-since` exists or the unit is not active, for example after exit 8),
+     the refusal says so and names both ways out: `update-vm.sh --apply-deferred` to start on the
+     current code and apply `<names>`, or `rollback-vm.sh` to go back. The README's "Rakazo is
+     down" section says the same.
 3. **Stop:** `systemctl --user stop rakazo.service`. Wait up to 30 s for 5173, 3100 and 7091 to be
    free. If a port is still held by a process in the unit's own cgroup, run
    `systemctl --user kill --signal=SIGKILL rakazo.service` (scoped to that unit, nothing else) and
@@ -285,7 +316,15 @@ connection strings.
 7. **Install:** `pnpm install --frozen-lockfile`.
 8. **Generate:** `pnpm db:generate`, every time (the `dev.mjs` mtime check can be defeated by a
    pull). After both succeed, the mark is cleared: `node_modules` and the Prisma client now match
-   `NEW`.
+   `NEW`. Then `git status --porcelain --untracked-files=no` is checked again. If install or
+   generate changed a tracked file despite `--frozen-lockfile` (a lifecycle script or generator
+   writing into the tree), those files are restored with `git restore --source=HEAD --staged
+   --worktree -- <paths>`: preflight proved the tree clean and the unit is stopped, so only this
+   run's commands changed them, and the tree must equal the reviewed `NEW`. The path names go in
+   the run log and the summary (`⚠ install changed tracked files: <paths> (restored)`); the smoke
+   test then decides the exit code. Without this, the next run's preflight would refuse forever
+   and invite a hand fix while the unit runs. The same check runs after every install in the
+   exit-5 path and in `rollback-vm.sh`.
 9. **Prepare the single start:** if `NEW_DEFERRED` is not empty, or `--clear-vite-cache` was
    given, delete the Vite dependency cache now (section 8), because there will be no retry.
 10. **Start once:** record `T0_CURSOR` (`journalctl --user --show-cursor -n0`) and `T0_MS`
@@ -306,7 +345,8 @@ connection strings.
     checks     unit active ✓  api /health ✓  /ready ✓  supervisor /health ✓  worker heartbeat ✓
                web / ✓  module graph 812 modules ✓  journal: 0 resolve errors ✓  ports in unit ✓
                serve: same as before stop ✓   tailnet reachability ✓ (informational)
-    rollback   scripts/self-host/rollback-vm.sh   (code only; safe while "held back" above is not yet applied)
+    rollback   scripts/self-host/rollback-vm.sh   (code only; forgets "held back" above so the next
+               update holds it again; refused once it has been applied)
                database restore: see README (ask Nat)
     ```
 
@@ -325,7 +365,7 @@ It retries the failed command once after 30 s. If that fails too, it keeps the `
 marker, writes `down-since`, prints the last 40 lines of the failed command, and exits **9**
 (down). The last line is `RAKAZO IS DOWN: dependencies do not match the code; run
 scripts/self-host/update-vm.sh when the network is back`. That next run is an ordinary update from
-`OLD` to the newly pinned `NEW`: it stops nothing (the unit is already stopped), backs up, installs
+the marker's `OLD` to the newly pinned `NEW` (preflight, above): it stops nothing (the unit is already stopped), backs up, installs
 and generates, and only then starts once. The README tells people not to `systemctl --user start`
 the unit by hand while the marker exists, and why.
 
@@ -369,7 +409,7 @@ running; 7 means it is running but a check failed**, whichever step got there.
 | Code | Meaning                                                    | Service state after exit         |
 | ---- | ---------------------------------------------------------- | -------------------------------- |
 | 0    | Updated (or repair run), started once (twice if the retry ran), smoke passed | running new code |
-| 2    | Preflight refused: tracked changes, branch, remote, lock, disk, systemd, unit shape, backend, Serve/bind settings, foreign port holder, a failed `DUE_DEFERRED` query, `NEW` is the rolled-back commit, or a repair run with due deferred migrations | untouched |
+| 2    | Preflight refused: tracked changes, branch, remote, lock, disk, systemd, unit shape, backend, Serve/bind/port settings, foreign port holder, a failed `DUE_DEFERRED` query, `NEW` is the rolled-back commit, or a repair run with due deferred migrations; for `rollback-vm.sh`, a held-back migration of the rolled-back run is already applied | untouched |
 | 3    | Not a fast forward (step 2), or the fast-forward to the pinned `NEW` failed (step 6) | running old code (untouched, or restarted by the trap) |
 | 4    | Backup failed or was invalid                               | running old code (restarted by the trap) |
 | 5    | Install or generate failed; rolled back to `OLD`, and `OLD` passed the smoke test | running old code |
@@ -474,12 +514,14 @@ P1–P4 are checks Nat runs, or lets a bot run read-only, on the VM. Their answe
 non-secret `~/.config/rakazo-update.conf`. The script refuses to run (exit 2) while the file is
 missing or incomplete. It has **no defaults** for the gated values.
 
-- **P1, remote (D1).** The VM checkout tracks upstream `elie222/rakazo` `main` today (fork hub
-  instructions, section 1; confirm with `git remote -v`). While that is true, `git pull origin main`
-  pulls upstream, and the script does not exist on the VM. Before the first run, `origin` must
-  point at `Nat-D/rakazo`, and the fork's `main` must be a fast forward of the VM's `HEAD`
-  (`git fetch <fork> main && git merge-base --is-ancestor HEAD FETCH_HEAD`). Moving across is a
-  one-time deploy by Nat.
+- **P1, remote.** The hub instructions say the VM checkout tracks upstream `elie222/rakazo` `main`.
+  The incident says otherwise: `git pull --ff-only origin main` fetched `1845de9`, "Merge upstream
+  elie222/rakazo main … into the fork (#7)", the fork's own merge commit, so `origin` is very
+  likely `Nat-D/rakazo` already. P1 confirms it with `git remote -v` and records the URL. If
+  `origin` is the fork, P1 is done and D1 does not arise. Only if it shows upstream does D1 apply:
+  `origin` must then point at `Nat-D/rakazo`, with the fork's `main` a fast forward of the VM's
+  `HEAD` (`git fetch <fork> main && git merge-base --is-ancestor HEAD FETCH_HEAD`), a one-time
+  deploy by Nat.
 - **P2, unit, backend and host facts.** Run `scripts/self-host/update-vm.sh --probe`. It changes
   nothing and prints only fixed tokens and names:
   - The unit: `ExecStart*`/`ExecStop*` command names, whether it runs Compose and with which files
@@ -488,16 +530,23 @@ missing or incomplete. It has **no defaults** for the gated values.
   - Backend tokens from `env-probe.mjs` (section 4.1), and which backend that implies. **If neither
     `compose` nor `managed` holds, stop here.** The update is not supported until Nat changes the
     setup.
-  - Set or unset: `RAKAZO_DEV_TAILNET`, `RAKAZO_DEV_HOST` (and whether it is loopback), `WEB_PORT`,
-    `API_PORT`, `RAKAZO_DEV_RUN_WITH`, `RAKAZO_DEPLOYED_MIGRATIONS`.
+  - Set or unset: `RAKAZO_DEV_TAILNET`, `RAKAZO_DEV_HOST` (and whether it is loopback),
+    `RAKAZO_DEV_RUN_WITH`, `RAKAZO_DEPLOYED_MIGRATIONS`. For `WEB_PORT`, `API_PORT` and
+    `SUPERVISOR_PORT`: `unset`, `default` or `other`. **`other` stops here**, like an unsupported
+    backend: `dev.mjs` skips `choosePorts()` when `WEB_PORT` or `API_PORT` is set, and the
+    supervisor reads `SUPERVISOR_PORT`, so the stack would listen where the script never looks.
+    Supporting other ports is not worth a code path T5 would not exercise; Nat can unset them.
   - Serve: `tailscale serve status --json` reduced to the list of HTTPS ports and their
     `127.0.0.1:<port>` targets (no host names). Together with `RAKAZO_DEV_TAILNET`, this shows who
     owns Serve today (section 6).
   - Host size: `nproc`, `free -m` total and available, and swap. These are recorded, and D2 is
     decided on them (section 13).
   - Whether `ExecStop` stops Postgres.
-  - Other workers: the number of processes running `apps/worker` outside `rakazo.service`'s
-    cgroup, and the owner of `/tmp/rakazo-worker-health.json`. Expected: 0 and `ubuntu`. A non-zero
+  - Other workers: the number of `node` processes whose `/proc/<pid>/cwd` ends in `/apps/worker`
+    (any checkout) outside `rakazo.service`'s cgroup, and the owner of
+    `/tmp/rakazo-worker-health.json`. The command line cannot tell the worker apart: api, worker
+    and supervisor all run `node …/scripts/dev-watch.mjs src/index.ts`, which spawns
+    `tsx/cli watch src/index.ts`; only the working directory differs (section 9). Expected: 0 and `ubuntu`. A non-zero
     count is reported to Nat; the update still runs, with the heartbeat check marked weak
     (section 9).
 - **P3, journal.** `journalctl --user -u rakazo.service -n 5` shows the unit's output. If user
@@ -574,9 +623,9 @@ the retry would not add anything. A failing smoke test then exits 7 at once and 
 | Cache retry (section 8) | `NEW` | Only allowed when nothing was held, so it applies nothing new. |
 | Trap restart after exit 3 (step 6) or exit 4 | `OLD` | `OLD`'s own already-seen deferred migrations only. After exit 4 this happens **without a fresh backup**; the summary says so and names the previous dump. |
 | Exit-5 automatic code rollback | `OLD` | Same as above (the backup exists). |
-| `rollback-vm.sh` (code only) | `OLD` | Same as above. `NEW_DEFERRED` stays recorded as seen, so the **next** update to `NEW` or later applies it at its first start. The rollback summary says so. |
+| `rollback-vm.sh` (code only) | `OLD` | Same as above. Before the start, with the unit stopped, it **forgets** the rolled-back run's not-yet-applied deferred migrations (section 12), so they are unseen again, as after a restore. If one was already applied, the code-only rollback is refused. |
 | `rollback-vm.sh --restore-db` | `OLD` | The restored database predates `NEW`, so `NEW_DEFERRED` is unseen again. |
-| Update after a code-only rollback | the newly pinned `NEW` | Applies the rolled-back update's `NEW_DEFERRED`, now in `DUE_DEFERRED` and listed in the summary. If `NEW` is still the rolled-back commit, refused without `--allow-rolled-back` (step 2). |
+| Update after a code-only rollback | the newly pinned `NEW` | Holds the rolled-back update's deferred migrations back again (they are in `NEW_DEFERRED`, new in `OLD..NEW`, and unseen), so this update can be rolled back code-only too. If `NEW` is still the rolled-back commit, refused without `--allow-rolled-back` (step 2). |
 | Exit 9 | none | No start: the unit stays down until the next update's install succeeds. |
 | Repair run (`OLD == NEW`) | `NEW` | Applies `DUE_DEFERRED`; refused without `--apply-deferred` (step 2). |
 | Manual restart, VM reboot, systemd restart-on-failure | current | Applies anything held. Unchanged from today and outside the script; the README says so. |
@@ -630,8 +679,13 @@ Vite's optimise all happen inside it.
    the deadline (the migration runs before the api listens). Then `/ready` → 200.
 3. **Supervisor:** `http://127.0.0.1:7091/health` → 200.
 4. **Worker:** two parts.
-   - *Strong:* a process running the worker (`apps/worker` in its command line) is in the unit's
-     cgroup (`/proc/<pid>/cgroup` contains `rakazo.service`), and has been since after `T0_MS`.
+   - *Strong:* a `node` process whose `/proc/<pid>/cwd` resolves (`realpath`) to
+     `<root>/apps/worker` is in the unit's cgroup (`/proc/<pid>/cgroup` contains
+     `rakazo.service`), and started after `T0_MS`. The command line cannot identify it: api,
+     worker and supervisor all run `dev-watch.mjs src/index.ts` → `tsx/cli watch src/index.ts`.
+     pnpm runs each package's `dev` script in the package directory, and neither `dev-watch.mjs`
+     nor `tsx watch` changes the working directory, so only the worker's processes have that cwd
+     (T3 pins this).
    - *Weak, supporting only:* `/tmp/rakazo-worker-health.json` exists, is owned by `ubuntu`, and its
      `heartbeat` (epoch ms) is greater than `T0_MS`, read with `node -e`. The path is a fixed,
      machine-wide name (`WORKER_HEALTH_FILE` in `apps/worker/src/health.ts`), so any other worker
@@ -641,7 +695,8 @@ Vite's optimise all happen inside it.
      worker on this VM)" and does not count either way; the strong part still decides.
    The journal cursor `T0_CURSOR` is used only for the journal scan; the heartbeat needs a
    wall-clock time.
-5. **Ports in the unit:** for each of 5173, 3100 and 7091, the listening PID's
+5. **Ports in the unit:** for each of 5173, 3100 and 7091 (the defaults; P2 refuses any other
+   value), the listening PID's
    `/proc/<pid>/cgroup` contains `rakazo.service`, and the listen address is loopback. This catches
    the silent move to 5183 and a `RAKAZO_DEV_HOST` that exposes 5173.
 6. **Web root:** `GET http://127.0.0.1:5173/` → 200 with `<script type="module"`.
@@ -723,7 +778,14 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
     start**. The same holds when step 2 found none but the first start's journal contains
     `Holding back until the next migration run:`. With no deferred migrations, one retry happens:
     a cache clear, then a second start.
-  - A repair run (`OLD == NEW`) with a due deferred migration exits 2 without `--apply-deferred`.
+  - A repair run (`OLD == NEW`) with a due deferred migration exits 2 without `--apply-deferred`;
+    with `down-since` present or the unit inactive, the message names `--apply-deferred` and
+    `rollback-vm.sh`.
+  - `WEB_PORT`, `API_PORT` or `SUPERVISOR_PORT` set to a non-default value → exit 2 before `stop`
+    (and `--probe` reports `other` without printing the value); set to the default → the run
+    proceeds.
+  - The `pnpm` shim modifies a tracked file during install → the file is restored after step 8,
+    the summary names it, and the next run's preflight passes.
   - **Self-overwrite:** `NEW` replaces `update-vm.sh` and `lib.sh` with versions that `exit 99`
     and differ in length; the run still completes with `OLD`'s behaviour and exit 0. The same for
     `rollback-vm.sh` across `reset --keep`. A run started from the checkout
@@ -749,8 +811,14 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
     rollback, `HEAD` is on branch `main` at `OLD` (`git symbolic-ref` succeeds), `rolled-back`
     names `NEW`, and no shim or git trace shows `switch`/`checkout` while the unit is active. The
     next `update-vm.sh` exits 2 before any `stop`. With `--allow-rolled-back` it runs as a normal
-    update (not a repair run): one start, the earlier `NEW_DEFERRED` listed as applied, `HEAD ==
-    NEW` on `main`, `rolled-back` deleted.
+    update (not a repair run): one start, the earlier `NEW_DEFERRED` listed as **held back again**
+    (the rollback's `docker` shim log shows the `DELETE` on `_deferred_migrations` after the stop,
+    naming only that migration), `HEAD == NEW` on `main`, `rolled-back` deleted.
+  - **Update → rollback → update → rollback:** continuing the case above, a second code-only
+    rollback succeeds, again forgets the same name, and ends on `main` at the first `OLD`; at no
+    point does a start happen with that migration recorded as seen while `HEAD` lacks it. With the
+    shim reporting that migration as applied in `_prisma_migrations` (a manual restart), the
+    rollback exits 2 before any `stop` and names `--restore-db`.
   - **Update → rollback → update, remote moved:** as above, then a new commit `NEW2` is pushed.
     The next update needs no flag, exits 0 on `main` at `NEW2`, classifies the run as an update
     (`OLD != NEW`), and starts once.
@@ -772,9 +840,13 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
     with `RAKAZO IS DOWN:`. The same when `db:generate` is the one failing. The same when the
     script is killed with SIGTERM during step 7: the trap does not start the unit. A following
     run with working shims installs and generates before its single start, then clears the
-    marker.
-  - Worker heartbeat older than `T0_MS` → that check fails. No worker process in the unit's
-    cgroup → the check fails even with a fresh heartbeat. A worker process outside the unit →
+    marker. In the SIGTERM case (tree left on `NEW`, remote unchanged), that run uses the marker's
+    `OLD`: `last-run` names the first `OLD`, the run is an update rather than a repair run, its
+    `NEW_DEFERRED` is held, and `rollback-vm.sh` without `--to` targets the first `OLD`.
+  - Worker heartbeat older than `T0_MS` → that check fails. No process with cwd
+    `<root>/apps/worker` in the unit's cgroup → the check fails even with a fresh heartbeat, also
+    when api and supervisor processes with the same `dev-watch.mjs src/index.ts` command line are
+    present (fake `/proc` via `RAKAZO_UPDATE_PROC`). A worker process outside the unit →
     the heartbeat part is reported as not conclusive.
   - The `/@fs` canary URL is built from `RAKAZO_UPDATE_ROOT` (the temp repo's path appears in the
     `smoke-dev.mjs` request log; `/home/ubuntu/rakazo` does not).
@@ -793,7 +865,13 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
   `Holding back until the next migration run:` log text; `/health` and `/ready` in
   `apps/api/src/http/health.ts`; `WORKER_HEALTH_FILE` and the `heartbeat` field; the supervisor's
   `/health`; the `RAKAZO_DEV_HOST` default in `vite.config.ts`; the `type="module"` entry in
-  `apps/web/index.html`; the canary file exists.
+  `apps/web/index.html`; the canary file exists. For the worker check: the `dev` script of
+  `apps/worker`, `apps/api` and `infra/sandboxes/supervisor` is `node <relative>/scripts/dev-watch.mjs
+  src/index.ts` (so the command line cannot tell them apart and pnpm runs each in its package
+  directory), and `dev-watch.mjs` spawns `tsx watch` with no `cwd` option. For the ports: `dev.mjs`
+  calls `choosePorts()` only when neither `WEB_PORT` nor `API_PORT` is set, and the supervisor
+  reads `SUPERVISOR_PORT` with 7091 as default. For the rollback: `heldBackMigrations` records
+  first sightings with `ON CONFLICT DO NOTHING` in `_deferred_migrations (name …)`.
 - **T4, real dev server** (test lane, no Docker): `pnpm install`, start only
   `pnpm --filter @rakazo/web dev`, run `smoke-dev.mjs`: it passes. Add an import of a nonexistent
   workspace subpath to a chat-ui file in the scratch checkout: it fails with
@@ -813,11 +891,12 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
      summary say "rollback needs `--restore-db`", and that result goes back to Nat before T6.
      Also expect the smoke test to pass on `OLD`, `HEAD` on branch `main` at `OLD`, no branch
      database (`OLD` is an ancestor of `origin/main`, so it has no migrations missing from it), and
-     the rollback summary to say that the held migration will apply at the next update's start.
-     **Then update again:** `update-vm.sh` with `origin/main` unchanged exits 2 without stopping
-     anything. Push a fix commit to the scratch remote and run `update-vm.sh`: exit 0, on `main`
-     at the fix, the held migration applied at its single start (one migration run in the
-     journal), and the smoke test passes.
+     the rollback summary to list the held migration as forgotten (its `_deferred_migrations` row
+     gone). **Then update again:** `update-vm.sh` with `origin/main` unchanged exits 2 without
+     stopping anything. Push a fix commit to the scratch remote and run `update-vm.sh`: exit 0, on
+     `main` at the fix, the migration held back again at its single start (one migration run in the
+     journal), and the smoke test passes. **Then roll back again:** `rollback-vm.sh` succeeds, the
+     dropped column still exists, and the smoke test passes on the first `OLD`.
   3. **Restore** (PR B): `rollback-vm.sh --restore-db --yes-lose-writes-since <stamp>`. Expect
      the catalog snapshot (section 12) to match the dump's `.meta`, `_prisma_migrations` back to
      its pre-update count, `/ready` → 200 (the runtime login works), a login and one read in the
@@ -834,8 +913,8 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
 - **T6, first live run (Nat), only after P1–P4.** Nat runs `update-vm.sh`, reads the summary, and
   opens the app on the phone. This is the deploy. No session does it.
 - **T7, rollback drill (Nat, optional).** `rollback-vm.sh` right after T6, then `update-vm.sh
-  --allow-rolled-back` again (T6's commit is still `origin/main`). Note that the re-update applies
-  anything T6 held back (section 7.2).
+  --allow-rolled-back` again (T6's commit is still `origin/main`). The rollback forgets anything T6
+  held back, and the re-update holds it back again (section 7.2).
 
 Until T5 step 2 passes, nothing in this plan, the README or a summary may say that the code-only
 rollback works. The same applies to the restore until T5 step 3 passes.
@@ -849,18 +928,42 @@ preflight, backend gate and secret rules as the update.
 fine. It is safe while the update's held-back migrations have not been applied, which is exactly
 what section 7 protects. It also depends on the T5 step 2 result.
 
-1. Read Serve, stop the unit, wait for ports (same as update steps 3–4).
-2. Set the `deps-untrusted` marker. If `HEAD` is detached (by hand), `git switch main` now, while
-   the unit is stopped. Then `git reset --keep OLD` on `main`, the same command the exit-5 path
+1. **Preflight** as the update's, plus: `GONE` = migration folders in the commit being rolled back
+   from whose `migration.sql` starts with `-- deferred` and which `OLD`'s tree lacks (`git ls-tree`
+   on both commits; this covers `--to` as well as `last-run`). A read-only query, run like the
+   update's `DUE_DEFERRED` query, checks whether any name in `GONE` is applied in
+   `_prisma_migrations` (a manual restart or reboot applied it). If so, the code-only rollback is
+   **refused** with exit 2 before anything stops: `OLD` would read what that migration dropped.
+   The message points at `--restore-db` (PR B) or, before PR B, the manual restore with Nat.
+2. Read Serve, stop the unit, wait for ports (same as update steps 3–4). Then **forget the
+   held-back migrations**, inside the Postgres container, in one transaction:
+   `DELETE FROM "_deferred_migrations" WHERE name = ANY(<GONE>)`, the statement `forgetHeldBack` in
+   `deferred-migrations.ts` runs after a failed migration run, guarded by the same "not applied"
+   check (if it now finds one applied, the transaction rolls back, the trap restarts the unit on
+   the unchanged tree, exit 2). Names in `OLD`'s own folder are never touched. The names go in the
+   run log and the summary.
+
+   Why forget instead of refusing later rollbacks: without it, `GONE` stays "seen", so the next
+   update (a fix commit, or the same `NEW` with `--allow-rolled-back`) applies it at its first
+   start (`INSERT … ON CONFLICT DO NOTHING RETURNING` returns nothing for a known name), while that
+   run's `OLD` is still the pre-`NEW` commit. A second code-only rollback would then put `OLD` on a
+   database missing what it reads, with a summary showing nothing held. Forgetting returns the
+   database to what it would be had the rolled-back run never started, which is also what
+   `--restore-db` achieves, and keeps every later rollback safe by the normal rule. Refusing
+   instead would take the code-only rollback away exactly when a fix commit fails too. The rows
+   are migration metadata only; the schema and data are untouched.
+3. Set the `deps-untrusted` marker (recording `OLD`). If `HEAD` is detached (by hand), `git
+   switch main` now, while the unit is stopped. Then `git reset --keep OLD` on `main`, the same command the exit-5 path
    uses. `main` stays a branch, now behind `origin/main`, and `HEAD` is never detached. Write
    `~/.local/state/rakazo-update/rolled-back` with the commit rolled back from (the `NEW` of
    `last-run`, or the `HEAD` before this step with `--to`), `OLD` and the time. The next
    `update-vm.sh` refuses with exit 2, before stopping anything, while `origin/main` is still that
    commit, and goes ahead once a later commit is merged (step 2). So the bad commit is not
    installed again without anyone noticing, and nobody has to touch git while the unit runs.
-3. `pnpm install --frozen-lockfile`, `pnpm db:generate`, then clear the marker. If either fails
+4. `pnpm install --frozen-lockfile`, `pnpm db:generate`, then clear the marker. If either fails
    (after one retry), the unit is not started: exit 9, as in section 3.1.
-4. One start, then the full smoke test (section 9; no cache retry).
+5. One start, then the full smoke test (section 9; no cache retry). The summary lists the
+   forgotten names: "held back again at the next update".
 
 The README's rollback and recovery sections contain no `git switch`, `git checkout` or
 `git reset` for a person to run while the unit is active. Every move of the tree happens inside
@@ -888,7 +991,7 @@ since the update are lost.
      `ALTER DATABASE "<db>_restore_<stamp>" RENAME TO "<db>"`. Then re-apply
      `ALTER DATABASE … SET` settings and the database comment, if `.meta` recorded any; a dump
      restored without `--create` does not carry them.
-4. Code-only steps 2–4. The start's migrate runs `provisionRuntimeRole`, which grants
+4. Code-only steps 3–5 (nothing to forget: the restored database predates `NEW`). The start's migrate runs `provisionRuntimeRole`, which grants
    `CONNECT` on the (new) database and the `rakazo_app` grants again. T5 step 3 proves that the
    runtime login works afterwards.
 
@@ -1057,12 +1160,19 @@ anything on the VM stops, which is exactly the kind of error that reached Nat's 
   instead of the VM.
 - Nothing is proposed upstream. No timer, cron job or git hook is added.
 
-## 15. Delivery: three PRs
+## 15. Delivery: four PRs
 
+- **PR S (implementation, first):** `smoke-dev.mjs`, T2 in `self-host.test.mjs`, the workflow, a
+  short README section on running it by hand (`node scripts/self-host/smoke-dev.mjs --root
+  <checkout>` against `127.0.0.1:5173`), and T4 in the test lane. It stands alone: no git, systemd,
+  database or Serve, nothing gated on P1–P4, read-only against loopback. It is the direct
+  regression check for the incident, and it is useful before PR A exists: whoever updates the VM
+  by hand today can run it after the restart and see the `Failed to resolve import` failure the
+  phone saw. Splitting it out also takes about a third of the review surface off PR A.
 - **PR A (implementation):** `update-vm.sh`, `lib.sh`, `env-probe.mjs` (including `--probe`),
-  `smoke-dev.mjs`, the **code-only** `rollback-vm.sh`, README, T1–T3 and the workflow. The README
-  says the database restore is manual for now: the dump exists, and a restore is Nat's decision,
-  carried out by hand with Nat.
+  the **code-only** `rollback-vm.sh`, the rest of the README, T1 and T3. The README says the
+  database restore is manual for now: the dump exists, and a restore is Nat's decision, carried
+  out by hand with Nat.
 - **PR B (implementation):** `rollback-vm.sh --restore-db` (section 12) with its T1 cases and T5
   step 3. It merges only after T5 step 3 passes.
 - **PR C (plan only):** phase 2 on upstream's `docker-compose.yml` with the fork's CI images
@@ -1074,18 +1184,39 @@ Why split there and not elsewhere:
 - The restore is the only destructive code in this plan, and it needs its own proof (T5 step 3). It
   should not delay the fix for the incident class, and it should get a review of its own.
 - The code-only rollback stays in PR A. It reuses every step of the update (stop, ports, install,
-  generate, one start, smoke), adds about 30 lines, and T6 should not happen without a rehearsed
+  generate, one start, smoke), adds about 60 lines with the forgetting step, and T6 should not happen without a rehearsed
   way back. Splitting it out would make the first live run rely on an untested manual procedure.
 - *Against splitting at all:* one review would see the whole lifecycle. But section 12 is already
   specified here, so PR B's design is reviewed now and only its implementation later.
 
+**If PR A grows**, these are cut first, in this order, each with the simpler behaviour that
+replaces it:
+
+1. Detached-`HEAD` handling: preflight refuses any detached `HEAD` (exit 2) and the README says to
+   ask Nat, who moves it with the unit stopped.
+2. `--apply-deferred`: a repair run with due deferred migrations is always refused; the message
+   names `rollback-vm.sh`, or a restart by Nat that knowingly applies them.
+3. The `rolled-back` marker and `--allow-rolled-back`: the rollback summary and the README say not
+   to run `update-vm.sh` again until a fix is merged.
+
+Never cut: stop before the tree moves, the pinned `NEW`, the backup, the `deps-untrusted` marker
+and exit 9, the one-start rule, the forgetting step of the code-only rollback, the smoke test, and
+the secret rules.
+
+**If T5 step 2 fails before PR B exists** (`OLD` cannot start on a database `NEW` migrated), PR A
+still merges, but `rollback-vm.sh` offers no code-only rollback: it refuses with exit 2 and names
+the restore. T6 then waits for PR B and T5 step 3, because the first live run must have a
+rehearsed way back (P4). Until then the VM is updated by hand as today, with PR S's crawler run
+after the restart.
+
 ## 16. Decisions for Nat
 
-Only three. Other choices are fixed in the design: who may run the script (Nat, or a bot that Nat
+At most three, and D1 only if P1 finds upstream. Other choices are fixed in the design: who may run the script (Nat, or a bot that Nat
 told to run it for a specific merge), and no automatic rollback once a start has happened (exit
 7/8: Nat decides).
 
-- **D1, which remote the VM tracks.** (a) Point `origin` at `Nat-D/rakazo` (recommended: the
+- **D1, which remote the VM tracks (only if P1 shows `origin` is upstream; otherwise there is no
+  D1).** (a) Point `origin` at `Nat-D/rakazo` (recommended: the
   script pulls the fork's reviewed `main`, where the script lives, and `dev.mjs` compares
   migrations against the same `origin/main`). (b) Keep upstream `origin` and add a `fork` remote.
   `dev.mjs` would then compare against upstream's `origin/main` and could give the VM a branch
@@ -1127,7 +1258,8 @@ told to run it for a specific merge), and no automatic rollback once a start has
 | A merge lands during a run, so the run installs code it did not analyse | `NEW` is pinned to a SHA in step 2, the only fetch; step 6 runs `merge --ff-only "$NEW"`. T1 moves the remote between steps 2 and 6. |
 | A rollback leaves a state that someone fixes by hand while the unit runs (moving the tree under `tsx watch`/HMR) | The rollback keeps `main` attached and moves it to `OLD` with the unit stopped; the next update refuses the same bad commit until a later one is merged or `--allow-rolled-back` is given. No message or README line tells anyone to run git while the unit runs. T1 and T5 run update → rollback → update. |
 | The unit starts `OLD` (or `NEW`) on dependencies installed for the other | The `deps-untrusted` marker: the trap starts the unit only after install and generate for the current tree succeeded; otherwise exit 9, down, and the next update repairs it. |
-| Worker check passes because of another worker's heartbeat | The check requires a worker process in the unit's cgroup; the shared `/tmp` heartbeat is only supporting evidence, and P2 confirms no other worker runs. |
+| Worker check passes because of another worker's heartbeat, or fails because the worker cannot be told apart from api and supervisor | The check requires a process with cwd `<root>/apps/worker` in the unit's cgroup (T3 pins why that identifies it); the shared `/tmp` heartbeat is only supporting evidence, and P2 confirms no other worker runs. |
+| A held-back migration applied by the update after a code-only rollback, breaking a second rollback | The code-only rollback forgets the rolled-back run's unapplied deferred migrations, so the next update holds them again; it refuses when one is already applied (section 12). T1 and T5 run update → rollback → update → rollback. |
 | Upstream renames something the scripts rely on | T3 pins run in `self-host.yml` on every PR, including upstream merges. |
-| VM still tracks upstream | P1, and preflight checks the origin URL (exit 2). |
+| VM still tracks upstream (unlikely: the incident pulled the fork's own `1845de9`) | P1, and preflight checks the origin URL (exit 2). D1 only if P1 finds upstream. |
 | Long downtime | About 1–2 min, a single-user instance; phase 3 exists if this matters. |
