@@ -1,6 +1,7 @@
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import { storedLimitList } from "@rakazo/contracts";
 import { hasValidBearerToken } from "@rakazo/core/node/secrets-guard";
+import { spacePaused } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { Hono } from "hono";
 import { readBoundedBytes } from "../http/http-body.js";
@@ -117,6 +118,10 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps, limits: Web
       return c.json({ error: "Too many requests" }, 429, {
         "Retry-After": String(overDay ? DAY_MS / 1000 : MINUTE_MS / 1000),
       });
+    }
+    // A paused Space drops deliveries: accepted, so the sender does not retry them later.
+    if (await spacePaused(deps.prisma, target.bot.spaceId)) {
+      return c.json({ ok: true, ignored: true });
     }
     const raw = new TextDecoder().decode(bytes);
 

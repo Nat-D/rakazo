@@ -45,7 +45,11 @@ const LOCAL_VM = "Mac VM computers, which only the desktop app's native stack ru
 const PROTECTED_BROWSER_HOST =
   "the protected sign-in launcher uses host paths and runs on the container engine host";
 const NOT_PASSED: Record<string, string> = {
+  USER_DEVICE_FORWARD_ORIGIN:
+    "set per socket-owning API instance, since a shared Compose service can have multiple replicas",
   VITEST: "set by the test runner",
+  SECRET_SOURCES_FILE:
+    "a host path to the secret-sources file; the Compose stacks mount no such file, so an operator adds both the mount and this setting (docs/self-host-secret-sources.md)",
   OWNER_EMAIL: "bootstrap-owner CLI input, passed on its own command line",
   OWNER_PASSWORD: "bootstrap-owner CLI input, passed on its own command line",
   DEMO_ACCOUNT_EMAIL: "publishes a shared login; only throwaway pull request previews set it",

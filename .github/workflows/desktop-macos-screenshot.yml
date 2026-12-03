@@ -27,6 +27,8 @@ concurrency:
 jobs:
   screenshot:
     name: macOS setup screenshot
+    # fork: macOS runners skipped on Nat-D/rakazo
+    if: github.repository == 'elie222/rakazo'
     runs-on: macos-26
     timeout-minutes: 20
     steps:

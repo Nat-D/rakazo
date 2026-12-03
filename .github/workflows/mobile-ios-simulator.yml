@@ -37,6 +37,8 @@ jobs:
     name: iOS Simulator build (unsigned)
     # EAS builds with Xcode 27 (eas.json), and the app needs the iOS 27 SDK. GitHub's macos-26 image
     # tops out at Xcode 26; the xcode-27 image is GitHub's hosted macOS image with Xcode 27.
+    # fork: macOS runners skipped on Nat-D/rakazo
+    if: github.repository == 'elie222/rakazo'
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
