@@ -31,11 +31,15 @@ export function botsSidebarWidthStorageKey(userId: string | null | undefined): s
   return userId ? `rakazo:bots-sidebar-width:${userId}` : null;
 }
 
-export function maximumBotsSidebarWidth(viewportWidth: number): number {
-  return Math.max(
-    BOTS_SIDEBAR_MIN_WIDTH,
-    Math.min(BOTS_SIDEBAR_MAX_WIDTH, viewportWidth - MIN_CHAT_WIDTH),
-  );
+const TABLET_QUERY = "(pointer: coarse) and (min-width: 700px) and (max-width: 1200px)";
+
+/** On a tablet the larger text needs the chat column, so the sidebar stays within a third. */
+export function maximumBotsSidebarWidth(
+  viewportWidth: number,
+  tablet = typeof window !== "undefined" && window.matchMedia?.(TABLET_QUERY).matches === true,
+): number {
+  const limit = tablet ? Math.floor(viewportWidth / 3) : viewportWidth - MIN_CHAT_WIDTH;
+  return Math.max(BOTS_SIDEBAR_MIN_WIDTH, Math.min(BOTS_SIDEBAR_MAX_WIDTH, limit));
 }
 
 export function clampBotsSidebarWidth(width: number, maximum = BOTS_SIDEBAR_MAX_WIDTH) {
