@@ -81,6 +81,7 @@ export const CODE_CAPABLE_TOOLS = [
   "skill_create",
   "skill_update",
   "add_mcp_server",
+  "wire_child_mcp_server", // like add_mcp_server: points a child at an MCP server, which can run code
   "run_subagent",
   "generate_image",
   "generate_video",
@@ -112,6 +113,7 @@ export const NOT_CODE_CAPABLE_TOOLS: ReadonlySet<string> = new Set([
   "save_shared_memory",
   "delete_shared_memory",
   "remove_mcp_server",
+  "set_child_webhook_secret", // only stores a webhook key on a child bot; runs no code, writes no file
   "web_search",
   "web_fetch",
   "weather_forecast",
