@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
@@ -51,6 +51,25 @@ describe("loadSecretSources", () => {
     expect(sources?.get("other")).toBeUndefined();
   });
 
+  it("reads a local_file source, and warns about a directory others can write to", () => {
+    const safe = mkdtempSync(path.join(dir, "safe-"));
+    const open = mkdtempSync(path.join(dir, "open-"));
+    chmodSync(safe, 0o750);
+    chmodSync(open, 0o777);
+    const local = (directory: string) => ({
+      ...source,
+      transport: { kind: "local_file", directory },
+    });
+    const at = file("local.json", { sources: [local(safe), { ...local(open), name: "open" }] });
+    expect(loadSecretSources(at)?.get("hub")?.transport).toEqual({
+      kind: "local_file",
+      directory: safe,
+    });
+    expect(sink.events.map((event) => event.message)).toEqual([
+      "secret_sources.directory_writable",
+    ]);
+  });
+
   it("turns the feature off, and says why, for a file it cannot use", () => {
     for (const [name, content] of [
       ["missing.json", undefined],
@@ -65,6 +84,14 @@ describe("loadSecretSources", () => {
         { sources: [{ ...source, transport: { ...source.transport, hostKeySha256: "x" } }] },
       ],
       [
+        "relative-dir.json",
+        { sources: [{ ...source, transport: { kind: "local_file", directory: "secrets" } }] },
+      ],
+      [
+        "mixed-kind.json",
+        { sources: [{ ...source, transport: { kind: "local_file", directory: "/x", host: "h" } }] },
+      ],
+      [
         "relative.json",
         { sources: [{ ...source, transport: { ...source.transport, privateKeyFile: "key" } }] },
       ],
@@ -75,7 +102,7 @@ describe("loadSecretSources", () => {
     expect(sink.events.map((event) => event.message)).toEqual([
       "secret_sources.unreadable",
       "secret_sources.unreadable",
-      ...Array(4).fill("secret_sources.invalid"),
+      ...Array(6).fill("secret_sources.invalid"),
     ]);
   });
 });

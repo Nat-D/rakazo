@@ -291,6 +291,24 @@ Chosen (decision 2): a dedicated SFTP-only, chrooted, read-only account on the h
 service on the tailnet, which would need a new `http_file` kind and another bearer token. Creating the
 account is a host step the operator does with the owner's OK; the code never does it.
 
+### 3.6a The `local_file` source
+
+`{ kind: "local_file", directory }` reads from a directory on the API and worker host, with no SSH. The
+directory must be an absolute path; a group- or world-writable directory loads with a warning
+(`secret_sources.directory_writable`), not a failure. Allowed uses, origins, bots, targets, the card every
+time and the value-strength check are the same as for `ssh_file`.
+
+- The key is joined to the directory only after the usual key validation. The joined path is resolved
+  with `realpath`; anything that lands outside the directory, through `..`, an absolute key or a symlink
+  (either direction), is refused as `not_found`.
+- The file is opened with `O_NOFOLLOW` (and `O_NONBLOCK`, so a FIFO cannot hang the open), then checked with
+  `fstat` on that descriptor: regular files only (`not_regular`), at most 16 KiB (`too_large`). The bytes
+  are read from that descriptor only, within the 10 s limit and the caller's `AbortSignal` (`timeout`).
+- Failures are the existing codes. Neither paths nor contents are logged or returned.
+- Unlike the SFTP chroot, this check is made by the process. `O_NOFOLLOW` covers the last path component;
+  the directory should be writable only by its owner (hence the warning) so nobody can swap a parent
+  component between the `realpath` and the open.
+
 ### 3.7 Failure handling
 
 - **All or nothing.** MCP apply writes the three rows in one transaction. The `secretStore.put` before it
@@ -632,3 +650,9 @@ Phase 3: optional standing-approval rules on sources (3.9).
 - Added a kill switch, rollback notes, all-or-nothing writes, idempotent retry, and source removal
   while pending (3.7, 3.8).
 - Phase 1 is shrunk to webhook plus MCP-by-ref, one source kind, deployment config, and no migration.
+
+## 9. Decision log
+
+- 2026-12-03 (owner): add a `local_file` transport next to `ssh_file`, so phase 1 works without SSH. The
+  `ssh_file` path to the hub host cannot be locked down, because Tailscale SSH bypasses the sshd chroot.
+  `ssh_file` stays. See 3.6a.
