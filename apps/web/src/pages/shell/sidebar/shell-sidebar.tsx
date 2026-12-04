@@ -28,6 +28,8 @@ import { useAppRail } from "../app-rail";
 import type { ChatMenuState } from "../chat/chat-context-menu";
 import type { Panel } from "../right-panel-state";
 import type { SettingsSection } from "../shell-overlay-url";
+import type { PhoneRail } from "./phone-rail";
+import { phoneRailAsideClass } from "./phone-rail";
 import { SidebarFooter } from "./sidebar-footer";
 import { SidebarHeader } from "./sidebar-header";
 import type { SidebarSearch } from "./use-sidebar-search";
@@ -62,6 +64,8 @@ export function ShellSidebar({
   isMobile,
   mobileOpen,
   setMobileOpen,
+  phoneRail,
+  covered,
   density,
   collapsed,
   mini,
@@ -94,6 +98,9 @@ export function ShellSidebar({
   isMobile: boolean;
   mobileOpen: boolean;
   setMobileOpen: (open: boolean) => void;
+  phoneRail: PhoneRail;
+  /** A right panel or the computer covers the chat, and so the rail beside it. */
+  covered: boolean;
   density: BotsSidebarDensity;
   collapsed: boolean;
   mini: boolean;
@@ -144,6 +151,9 @@ export function ShellSidebar({
     activityFiltersId,
     activityFilterCount,
   } = search;
+  const railOn = isMobile && phoneRail.on;
+  const railClosed = railOn && !mobileOpen;
+  const hidden = isMobile && !mobileOpen && (!railOn || covered);
   return (
     <>
       <button
@@ -162,19 +172,22 @@ export function ShellSidebar({
         side={document.documentElement.dir === "rtl" ? "right" : "left"}
         data-testid="bots-sidebar"
         data-space-switch="sidebar"
-        inert={isMobile && !mobileOpen ? true : undefined}
-        aria-hidden={isMobile && !mobileOpen ? true : undefined}
+        inert={hidden || undefined}
+        aria-hidden={hidden || undefined}
         data-bots-sidebar-density={density}
         data-collapsed={collapsed ? "true" : "false"}
         className={
-          isMobile
-            ? `absolute inset-y-0 start-0 z-40 flex w-[calc(100%-48px)] max-w-[316px] shrink-0 flex-col border-e border-sidebar-border bg-sidebar transition-transform duration-200 ease-out motion-reduce:transition-none ${mobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full"}`
-            : // The sidebar is fixed to the window edge, so it steps aside for the rail there.
-              `h-full overflow-hidden border-sidebar-border ${rail ? "data-[side=left]:left-18 data-[side=right]:right-18" : ""}`
+          railOn
+            ? phoneRailAsideClass(mobileOpen, phoneRail.closing)
+            : isMobile
+              ? `absolute inset-y-0 start-0 z-40 flex w-[calc(100%-48px)] max-w-[316px] shrink-0 flex-col border-e border-sidebar-border bg-sidebar transition-transform duration-200 ease-out motion-reduce:transition-none ${mobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full"}`
+              : // The sidebar is fixed to the window edge, so it steps aside for the rail there.
+                `h-full overflow-hidden border-sidebar-border ${rail ? "data-[side=left]:left-18 data-[side=right]:right-18" : ""}`
         }
       >
         <SidebarHeader
           mini={mini}
+          phoneRail={phoneRail.allowed}
           createMenuOpen={createMenuOpen}
           setCreateMenuOpen={setCreateMenuOpen}
           activityMode={activityMode}
@@ -262,7 +275,7 @@ export function ShellSidebar({
         <div
           ref={scrollRef}
           onScroll={resetFadeWhenUnscrollable}
-          className="rk-scroll scroll-fade-y scroll-fade-12 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-2.5"
+          className={`rk-scroll scroll-fade-y scroll-fade-12 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-2.5 ${railClosed ? "touch-pan-y" : ""}`}
         >
           {showSpaceSearch && !mini ? (
             <SpaceSearchResults
@@ -328,6 +341,8 @@ export function ShellSidebar({
           openSpaceChat={openSpaceChat}
         />
       </Sidebar>
+      {/* Keeps the chat beside the rail. Turning the rail off removes it, so the chat reflows wider. */}
+      {railOn ? <div aria-hidden="true" className="w-18 shrink-0 md:hidden" /> : null}
     </>
   );
 }

@@ -192,6 +192,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
   const sidebar = useSidebarView({
     userId,
     isMobile: isMobileSidebar,
+    drawerOpen: mobileSidebarOpen,
     bootstrapMe,
     spaces,
     bots,
@@ -653,6 +654,8 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
         isMobile={isMobileSidebar}
         mobileOpen={mobileSidebarOpen}
         setMobileOpen={setMobileSidebarOpen}
+        phoneRail={sidebar.phoneRail}
+        covered={panelCoversChat || computerOpen}
         density={botsSidebarDensity}
         collapsed={sidebar.collapsed}
         mini={sidebar.mini}
@@ -672,6 +675,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
         roster={
           <SidebarRoster
             mini={sidebar.mini}
+            railLabels={sidebar.phoneRail.on}
             sidebarGroups={sidebar.sidebarGroups}
             collapsedSidebarSections={collapsedSidebarSections}
             bootstrapMe={bootstrapMe}
@@ -733,6 +737,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
       <ChatColumn
         drawerOpen={mobileSidebarOpen}
         covered={panelCoversChat}
+        swipeEdge={!sidebar.phoneRail.on}
         findOpen={findOpen}
         findInputRef={findInputRef}
         onCloseFind={() => {
