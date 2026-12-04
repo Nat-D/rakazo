@@ -10,6 +10,7 @@ import "./chat-top-fade.css";
 export function ChatColumn({
   drawerOpen,
   covered,
+  swipeEdge,
   findOpen,
   findInputRef,
   onCloseFind,
@@ -21,6 +22,8 @@ export function ChatColumn({
   drawerOpen: boolean;
   /** A side panel covers the chat. */
   covered: boolean;
+  /** Fork only: false beside the phone rail, which takes the edge swipe itself. */
+  swipeEdge: boolean;
   findOpen: boolean;
   findInputRef: RefObject<HTMLInputElement | null>;
   onCloseFind: () => void;
@@ -40,7 +43,7 @@ export function ChatColumn({
       className="relative isolate flex min-w-0 flex-1 flex-col bg-background"
     >
       {/* Inside main so the composer and its menus stay above it. */}
-      {!drawerOpen ? (
+      {!drawerOpen && swipeEdge ? (
         <div
           data-testid="mobile-sidebar-swipe-edge"
           aria-hidden="true"

@@ -7,6 +7,7 @@ import {
   readBotsSidebarCollapsed,
   writeBotsSidebarCollapsed,
 } from "../../../lib/preferences/bots-sidebar-pref";
+import { sidebarMini, usePhoneRailAllowed, useRailDrawerClosing } from "./phone-rail";
 import type { SnoozedChat } from "./snoozed-chats";
 import { countUnreadChats, sidebarGroupsForSpaces } from "./space-sidebar";
 
@@ -17,6 +18,7 @@ import { countUnreadChats, sidebarGroupsForSpaces } from "./space-sidebar";
 export function useSidebarView({
   userId,
   isMobile,
+  drawerOpen,
   bootstrapMe,
   spaces,
   bots,
@@ -27,6 +29,7 @@ export function useSidebarView({
 }: {
   userId: string | undefined;
   isMobile: boolean;
+  drawerOpen: boolean;
   bootstrapMe: Me | null | undefined;
   spaces: Space[];
   bots: Bot[];
@@ -47,7 +50,17 @@ export function useSidebarView({
     setCollapsed(next);
     writeBotsSidebarCollapsed(userId, next);
   }
-  const mini = collapsed && !isMobile;
+  // Fork only: on a phone the collapsed sidebar is a rail of avatars that widens into the drawer.
+  const phoneRailAllowed = usePhoneRailAllowed() && isMobile;
+  const phoneRailOn = phoneRailAllowed && collapsed;
+  const drawerClosing = useRailDrawerClosing(drawerOpen, phoneRailOn);
+  const mini = sidebarMini({
+    collapsed,
+    isMobile,
+    phoneRailAllowed,
+    drawerShown: drawerOpen || drawerClosing,
+  });
+  const phoneRail = { allowed: phoneRailAllowed, on: phoneRailOn, closing: drawerClosing };
 
   const sidebarSpaces = useMemo(
     () =>
@@ -97,5 +110,5 @@ export function useSidebarView({
       .map((chat) => ({ kind: "group" as const, chat })),
   ]);
 
-  return { collapsed, setCollapsed, setCollapsedPref, mini, sidebarGroups, snoozed };
+  return { collapsed, setCollapsed, setCollapsedPref, mini, phoneRail, sidebarGroups, snoozed };
 }

@@ -16,6 +16,7 @@ const STROKE = 1.75;
 
 export function SidebarHeader({
   mini = false,
+  phoneRail = false,
   createMenuOpen,
   setCreateMenuOpen,
   activityMode,
@@ -32,6 +33,8 @@ export function SidebarHeader({
   setCreateBotOpen,
 }: {
   mini?: boolean;
+  /** Fork only: the phone rail is allowed here, so the toggle shows on a phone too. */
+  phoneRail?: boolean;
   createMenuOpen: boolean;
   setCreateMenuOpen: (open: boolean) => void;
   activityMode: boolean;
@@ -65,10 +68,15 @@ export function SidebarHeader({
       <Button
         variant={mini && !pinnedToggle ? "ghost" : "floating"}
         size="icon"
-        className={`app-no-drag hidden md:inline-flex ${mini && pinnedToggle ? "fixed start-23 top-2.5 z-20" : railTile}`}
+        className={`app-no-drag ${phoneRail ? "inline-flex" : "hidden md:inline-flex"} ${mini && pinnedToggle ? "fixed start-23 top-2.5 z-20" : railTile}`}
         aria-label={toggleLabel}
         data-testid={mini ? "restore-bots-sidebar" : "minimize-bots-sidebar"}
-        onClick={() => setBotsSidebarCollapsedPref(!mini)}
+        onClick={() => {
+          setBotsSidebarCollapsedPref(!mini);
+          // On a phone the full sidebar is the drawer: minimizing closes it to the rail, and
+          // "Show bots" turns the rail off and opens the drawer.
+          if (phoneRail) setMobileSidebarOpen(mini);
+        }}
       >
         {mini ? (
           <PanelLeft className={TOGGLE_ICON} strokeWidth={STROKE} aria-hidden="true" />
