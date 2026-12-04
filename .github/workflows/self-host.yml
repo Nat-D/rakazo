@@ -1,6 +1,7 @@
 # Fork-only: tests for scripts/self-host (docs/plans/self-host-vm-update.md, section 11). No path
 # filter, so upstream merges that move what the scripts rely on run it too. Node built-ins only,
-# no install.
+# no install; two scratch Postgres containers (16 as in docker-compose.images.yml, 18 as in
+# docker-compose.yml) for the cases that run the scripts' SQL for real.
 name: Self-host scripts
 
 on:
@@ -23,4 +24,16 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
+      - name: Start scratch Postgres containers
+        run: |
+          docker run -d --name selfhost-pg16 -e POSTGRES_USER=rakazo -e POSTGRES_PASSWORD=scratch \
+            -e POSTGRES_DB=rakazo postgres:16@sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5
+          docker run -d --name selfhost-pg18 -e POSTGRES_USER=rakazo -e POSTGRES_PASSWORD=scratch \
+            -e POSTGRES_DB=rakazo postgres:18
+          for c in selfhost-pg16 selfhost-pg18; do
+            # TCP answers only once the entrypoint's init server has stopped.
+            timeout 120 sh -c "until docker exec $c psql -h 127.0.0.1 -U rakazo -d rakazo -c 'SELECT 1' >/dev/null 2>&1; do sleep 1; done"
+          done
       - run: node --test scripts/self-host/self-host.test.mjs
+        env:
+          RAKAZO_SELF_HOST_TEST_PG_CONTAINER: selfhost-pg16 selfhost-pg18

@@ -109,6 +109,18 @@ apply_db_settings() {
   admin "${sql[@]}"
 }
 
+# pg_restore --no-owner leaves the temp database's own public schema owned by pg_database_owner.
+# When the dump's database had given it to a role, the .meta names that role: set it again so the
+# check below compares like with like and still catches any other owner.
+restore_public_owner() {
+  local owner hex
+  owner=$(sed -n 's/^schema public //p' "$RESTORE_META")
+  [[ -n $owner && $owner != pg_database_owner ]] || return 0
+  hex=$(printf '%s' "$owner" | od -An -v -tx1 | tr -d ' \n')
+  printf '%s\n' "SELECT format('ALTER SCHEMA public OWNER TO %I', convert_from(decode('$hex', 'hex'), 'UTF8')) \gexec" |
+    pg_sh "$PSQL_TMP" "$RUN_STAMP" >>"$RUN_LOG" 2>&1
+}
+
 # The temp database against the dump's .meta: the same query, the same answer.
 check_restored() {
   local prisma=0 deferred=0 want got kinds
@@ -135,6 +147,8 @@ restore_database() {
   RESTORE_PHASE=temp
   pg_sh "$PG_LOAD" "$RUN_STAMP" <"$RESTORE_DUMP" >>"$RUN_LOG" 2>&1 ||
     die 4 "pg_restore into the temp database failed (run log); the live database is untouched"
+  restore_public_owner ||
+    die 4 "could not give the temp database's public schema the dump's owner; the live database is untouched"
   apply_db_settings ||
     die 4 "could not set the dump's database settings or comment on the temp database; the live database is untouched"
   check_restored

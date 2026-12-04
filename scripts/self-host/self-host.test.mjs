@@ -1464,6 +1464,40 @@ describe("T1: rollback with --restore-db", { concurrency: 4 }, () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// T1 on real Postgres: the SQL the shims above only pattern-match, run by real-postgres.test.sh in
+// each scratch container named in RAKAZO_SELF_HOST_TEST_PG_CONTAINER (README "Tests").
+
+const PG_CONTAINERS = (process.env.RAKAZO_SELF_HOST_TEST_PG_CONTAINER ?? "")
+  .split(/\s+/)
+  .filter(Boolean);
+const PG_SKIP = PG_CONTAINERS.length
+  ? false
+  : 'set RAKAZO_SELF_HOST_TEST_PG_CONTAINER to a scratch Postgres container (README "Tests")';
+
+describe("T1: snapshot and restore on real Postgres", () => {
+  for (const container of PG_CONTAINERS.length ? PG_CONTAINERS : ["none"]) {
+    for (const mode of ["stock", "public-owned"]) {
+      test(`${container}: ${mode}`, { skip: PG_SKIP, timeout: 120_000 }, async () => {
+        const work = mkdtempSync(path.join(os.tmpdir(), "self-host-pg-"));
+        try {
+          const { stdout } = await promisify(execFile)(
+            "bash",
+            [path.join(HERE, "real-postgres.test.sh"), container, work, mode],
+            { encoding: "utf8" },
+          ).catch((error) => {
+            const log = readOr(path.join(work, "run.log"));
+            assert.fail(`${error.stderr}${error.stdout}\nrun log:\n${log}`);
+          });
+          assert.match(stdout, new RegExp(`^ok ${mode}$`, "m"));
+        } finally {
+          rmSync(work, { recursive: true, force: true });
+        }
+      });
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
 // T3: what the scripts rely on in upstream code. A merge that moves any of it fails here first.
 
 const REPO = path.resolve(HERE, "../..");

@@ -173,7 +173,9 @@ After the same preflight and stop as the code-only rollback:
    pruned.
 2. Inside the Postgres container: create `<db>_restore_<run stamp>` owned by the current
    database's owner, `pg_restore --exit-on-error --single-transaction --no-owner --role=<owner>`
-   the dump into it, set the database settings and comment the dump's `.meta` recorded, and
+   the dump into it, give its `public` schema the owner the `.meta` recorded when that is not the
+   default `pg_database_owner` (`--no-owner` keeps the new database's own), set the database
+   settings and comment the `.meta` recorded, and
    compare it with that `.meta`: `_prisma_migrations` row count, deferred migrations, extensions,
    schemas, owners, and the `rakazo_app` grants and default privileges.
 3. Only then end any connection to the live database, rename it to
@@ -296,6 +298,22 @@ fails, the import really is broken at that commit.
   logging `git`. The systemd shim holds and applies deferred migrations the way `dev.mjs`'s
   migrate does. T2 covers `smoke-dev.mjs`. T3 pins what the scripts rely on in upstream code, so an
   upstream merge that moves it fails CI instead of the VM.
+- **T1 on real Postgres** (`real-postgres.test.sh`, run by `self-host.test.mjs`): the `.meta`
+  snapshot, the restore, its check and the swap from `lib.sh` and `rollback-vm.sh`, against a
+  database shaped like Rakazo's (grants and default privileges for `rakazo_app`, a sequence, views,
+  a partitioned table, database settings and comment), once with `public` as Compose leaves it and
+  once given to another role. The T1 shims only pattern-match SQL, so this is what catches a query
+  real Postgres rejects. It skips unless `RAKAZO_SELF_HOST_TEST_PG_CONTAINER` names one or more
+  running, disposable Postgres containers (it creates and drops `pgtest_*` databases and roles,
+  and creates `rakazo_app` when missing); CI starts 16 and 18. By hand, with Docker:
+
+  ```sh
+  docker run -d --rm --name selfhost-pg -e POSTGRES_USER=rakazo -e POSTGRES_PASSWORD=scratch postgres:16
+  # wait until: docker exec selfhost-pg psql -h 127.0.0.1 -U rakazo -c 'SELECT 1'
+  RAKAZO_SELF_HOST_TEST_PG_CONTAINER=selfhost-pg node --test scripts/self-host/self-host.test.mjs
+  docker stop selfhost-pg
+  ```
+
 - **T4** (test lane, a scratch checkout, no Docker): run `pnpm install`, start only
   `pnpm --filter @rakazo/web dev`, then `node scripts/self-host/smoke-dev.mjs --root "$PWD"`. It
   passes. Then stop the dev server, add these two lines to the top of

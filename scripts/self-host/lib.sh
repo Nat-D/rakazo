@@ -435,10 +435,10 @@ check_bootstrap_dump() {
 META_SQL_COMMON=(
   "SELECT 'extension ' || extname || ' ' || extversion FROM pg_extension ORDER BY 1;"
   "SELECT 'schema ' || nspname || ' ' || pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY 1;"
-  "SELECT 'owner ' || c.relkind || ' ' || n.nspname || '.' || c.relname || ' ' || pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','S','v','m') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' ORDER BY 1;"
+  "SELECT 'owner ' || c.relkind::text || ' ' || n.nspname || '.' || c.relname || ' ' || pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','S','v','m') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' ORDER BY 1;"
   "SELECT 'grant ' || table_schema || '.' || table_name || ' ' || privilege_type FROM information_schema.role_table_grants WHERE grantee = 'rakazo_app' ORDER BY 1;"
   "SELECT 'seqgrant ' || n.nspname || '.' || c.relname || ' ' || a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a WHERE c.relkind = 'S' AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'rakazo_app') ORDER BY 1;"
-  "SELECT 'defacl ' || pg_get_userbyid(d.defaclrole) || ' ' || coalesce(n.nspname, '-') || ' ' || d.defaclobjtype || ' ' || a.privilege_type FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'rakazo_app') ORDER BY 1;"
+  "SELECT 'defacl ' || pg_get_userbyid(d.defaclrole) || ' ' || coalesce(n.nspname, '-') || ' ' || d.defaclobjtype::text || ' ' || a.privilege_type FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'rakazo_app') ORDER BY 1;"
   # A restore without --create carries neither; rollback-vm.sh --restore-db re-applies them.
   "SELECT 'dbsetting ' || encode(convert_to(s, 'UTF8'), 'hex') FROM pg_db_role_setting r, unnest(r.setconfig) s WHERE r.setrole = 0 AND r.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database()) ORDER BY 1;"
   "SELECT 'dbcomment ' || encode(convert_to(d, 'UTF8'), 'hex') FROM shobj_description((SELECT oid FROM pg_database WHERE datname = current_database()), 'pg_database') d WHERE d IS NOT NULL;"
