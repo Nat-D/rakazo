@@ -165,6 +165,48 @@ async function box(locator: Locator) {
   return measured;
 }
 
+type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * The boxes of `locator` and of its first descendant matching each of `parts`, once none of them
+ * moves across two animation frames, so a running transition or a late reflow is not measured.
+ */
+async function settledBoxes<const Parts extends readonly string[]>(
+  locator: Locator,
+  parts: Parts,
+): Promise<[Rect, ...{ [Index in keyof Parts]: Rect }]> {
+  const settled: { rects: Rect[] | null } = { rects: null };
+  await expect
+    .poll(async () => {
+      const [first, second] = await locator.evaluate(
+        async (node, parts) => {
+          const read = () =>
+            [node, ...parts.map((selector) => node.querySelector(selector))].map((element) => {
+              if (!element) throw new Error("missing part");
+              const { x, y, width, height } = element.getBoundingClientRect();
+              return { x, y, width, height };
+            });
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          const before = read();
+          await frame();
+          await frame();
+          return [before, read()];
+        },
+        [...parts],
+      );
+      settled.rects = JSON.stringify(first) === JSON.stringify(second) ? second : null;
+      return settled.rects !== null;
+    })
+    .toBe(true);
+  if (settled.rects?.length !== parts.length + 1) throw new Error("not settled");
+  return settled.rects as [Rect, ...{ [Index in keyof Parts]: Rect }];
+}
+
+async function settledBox(locator: Locator): Promise<Rect> {
+  const [measured] = await settledBoxes(locator, []);
+  return measured;
+}
+
 async function centre(locator: Locator) {
   const measured = await box(locator);
   return { x: measured.x + measured.width / 2, y: measured.y + measured.height / 2 };
@@ -182,6 +224,41 @@ async function turnOnRail(page: Page) {
   await expect(page.getByTestId("restore-bots-sidebar")).toBeVisible();
   const main = await box(page.locator('[data-space-switch="main"]'));
   expect(main.x).toBeGreaterThanOrEqual(72);
+}
+
+/** The tile's vertical centre once the roster is still, checked to hit that tile at `x`. */
+async function tileYAt(page: Page, botId: string, x: number) {
+  const measured = await settledBox(tile(page, botId));
+  const y = Math.round(measured.y + measured.height / 2);
+  expect(
+    await page.evaluate(
+      ({ x, y }) =>
+        document
+          .elementFromPoint(x, y)
+          ?.closest("[data-roster-bot-id]")
+          ?.getAttribute("data-roster-bot-id") ?? null,
+      { x, y },
+    ),
+  ).toBe(botId);
+  return y;
+}
+
+/** A one-finger vertical drag through the browser's real touch input, not synthetic DOM events. */
+async function touchDrag(page: Page, x: number, fromY: number, toY: number) {
+  const cdp = await page.context().newCDPSession(page);
+  const steps = 12;
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x, y: fromY, id: 1 }],
+  });
+  for (let step = 1; step <= steps; step += 1) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x, y: fromY + ((toY - fromY) * step) / steps, id: 1 }],
+    });
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
 }
 
 /** What `elementFromPoint` hits at a point lies inside `selector`. */
@@ -253,9 +330,10 @@ for (const viewport of RAIL_VIEWPORTS) {
         await expect(label).toHaveCount(1);
         await expect(label).toBeVisible();
         await expect(label).toHaveText(name);
-        const labelBox = await box(label);
-        const avatarBox = await box(row.locator(":scope > span").first());
-        const rowBox = await box(row);
+        const [rowBox, avatarBox, labelBox] = await settledBoxes(row, [
+          ":scope > span",
+          "[data-rail-label]",
+        ]);
         expect(labelBox.y).toBeGreaterThanOrEqual(avatarBox.y + avatarBox.height - 0.5);
         expect(labelBox.x).toBeGreaterThanOrEqual(rowBox.x - 0.5);
         expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 0.5);
@@ -268,8 +346,7 @@ for (const viewport of RAIL_VIEWPORTS) {
       expect(await longLabel.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
       await expect(longLabel).toHaveCSS("text-overflow", "ellipsis");
       await expect(longLabel).toHaveCSS("white-space", "nowrap");
-      const longBox = await box(longRow);
-      const longLabelBox = await box(longLabel);
+      const [longBox, longLabelBox] = await settledBoxes(longRow, ["[data-rail-label]"]);
       expect(longLabelBox.x).toBeGreaterThanOrEqual(longBox.x - 0.5);
       expect(longLabelBox.x + longLabelBox.width).toBeLessThanOrEqual(
         longBox.x + longBox.width + 0.5,
@@ -281,7 +358,7 @@ for (const viewport of RAIL_VIEWPORTS) {
       });
       expect(longBox.x).toBeGreaterThanOrEqual(content.start - 0.5);
       expect(longBox.x + longBox.width).toBeLessThanOrEqual(content.end + 0.5);
-      expect(longBox.height).toBeCloseTo((await box(tile(page, bots.short))).height, 0);
+      expect(longBox.height).toBeCloseTo((await settledBox(tile(page, bots.short))).height, 0);
 
       // 11. The full name stays in the accessible name and the title.
       await expect(longRow).toHaveAccessibleName(LONG_NAME);
@@ -290,8 +367,10 @@ for (const viewport of RAIL_VIEWPORTS) {
       await expect(research).toHaveAccessibleDescription(/unread/);
 
       // 12. The unread dot clears the label.
-      const dot = await box(research.locator("[data-roster-unread-dot]"));
-      const researchLabel = await box(research.locator("[data-rail-label]"));
+      const [, dot, researchLabel] = await settledBoxes(research, [
+        "[data-roster-unread-dot]",
+        "[data-rail-label]",
+      ]);
       const overlaps =
         dot.x < researchLabel.x + researchLabel.width &&
         researchLabel.x < dot.x + dot.width &&
@@ -329,10 +408,9 @@ for (const viewport of RAIL_VIEWPORTS) {
       await expect(page.getByRole("button", { name: "Open navigation" })).toBeFocused();
 
       // An edge swipe that starts on a rail tile opens the drawer.
-      const shortTile = tile(page, bots.short);
-      await expect(shortTile.locator("[data-rail-label]")).toBeVisible();
-      const tileY = Math.round((await centre(shortTile)).y);
-      await swipe(page, [16, tileY], [92, tileY + 6]);
+      await expect(tile(page, bots.short).locator("[data-rail-label]")).toBeVisible();
+      const swipeY = await tileYAt(page, bots.short, 16);
+      await swipe(page, [16, swipeY], [92, swipeY + 6]);
       await expect(closeNavigation).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(closeNavigation).toHaveCount(0);
@@ -340,7 +418,6 @@ for (const viewport of RAIL_VIEWPORTS) {
 
       // A vertical drag just right of the rail scrolls the transcript.
       const transcript = page.getByTestId("transcript");
-      expect(await hitsInside(page, { x: 80, y: 420 }, '[data-testid="transcript"]')).toBe(true);
       await expect(
         transcript.getByText("Filler message 30 so the transcript scrolls."),
       ).toBeVisible();
@@ -351,18 +428,25 @@ for (const viewport of RAIL_VIEWPORTS) {
       await transcript.evaluate((node) => {
         node.scrollTop = node.scrollHeight;
       });
+      await expect
+        .poll(() =>
+          transcript.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
+        )
+        .toBeLessThanOrEqual(1);
+      for (const y of [300, 420, 600]) {
+        expect(await hitsInside(page, { x: 80, y }, '[data-testid="transcript"]')).toBe(true);
+        expect(await hitsInside(page, { x: 80, y }, '[data-testid="bots-sidebar"]')).toBe(false);
+      }
       const before = await transcript.evaluate((node) => node.scrollTop);
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Input.synthesizeScrollGesture", {
-        x: 80,
-        y: 420,
-        yDistance: 300,
-        gestureSourceType: "touch",
-      });
-      await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).not.toBe(before);
+      // The finger moves down, so the transcript scrolls back from its end.
+      await touchDrag(page, 80, 300, 600);
+      await expect
+        .poll(() => transcript.evaluate((node) => node.scrollTop))
+        .toBeLessThan(before - 100);
+      await expect(closeNavigation).toHaveCount(0);
 
       // A tap on a tile at the edge opens that chat, not the drawer.
-      await page.touchscreen.tap(16, tileY);
+      await page.touchscreen.tap(16, await tileYAt(page, bots.short, 16));
       await expect(page).toHaveURL(new RegExp(`/app/${bots.short}$`));
       await expect(closeNavigation).toHaveCount(0);
 
@@ -379,7 +463,7 @@ for (const viewport of RAIL_VIEWPORTS) {
       const send = page.getByRole("button", { name: "Send", exact: true });
       await expect(send).toBeVisible();
       for (const control of [composer, send]) {
-        const controlBox = await box(control);
+        const controlBox = await settledBox(control);
         expect(controlBox.x).toBeGreaterThanOrEqual(0);
         expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(viewport.width);
       }
@@ -419,8 +503,7 @@ for (const viewport of [
       const bots = await setUp(page, `panel-${viewport.width}`);
       const sidebar = page.getByTestId("bots-sidebar");
       await turnOnRail(page);
-      const shortTile = tile(page, bots.short);
-      const tileY = Math.round((await centre(shortTile)).y);
+      const tileY = await tileYAt(page, bots.short, 18);
 
       // 15. The panel's leading controls are hit, not the rail.
       await openBotPanel(page);
@@ -458,7 +541,7 @@ for (const viewport of [
       await panel.getByRole("button", { name: "Close panel" }).first().click();
       await expect(panel).toHaveCount(0);
       await expect(sidebar).not.toHaveAttribute("inert", /.*/);
-      await page.touchscreen.tap(36, tileY);
+      await page.touchscreen.tap(36, await tileYAt(page, bots.short, 36));
       await expect(page).toHaveURL(new RegExp(`/app/${bots.short}$`));
     });
 
@@ -531,6 +614,7 @@ test.describe("desktop mini rail", () => {
 
   test("stays icon-only without names", async ({ page }) => {
     // 14. D4(a): only the phone rail names its avatars.
+    await prepareOnboarding(page);
     await signup(page, `phone-rail-desktop-${Date.now()}@rakazo.test`, "password12", "Rail Test");
     await completeOnboarding(page);
     await page.getByTestId("minimize-bots-sidebar").click();
