@@ -1,8 +1,189 @@
 # Self-host scripts (fork only)
 
 Scripts for updating the fork's self-hosted VM safely. The design is in
-`docs/plans/self-host-vm-update.md`. So far only the web smoke test exists. The update and
-rollback scripts come later.
+`docs/plans/self-host-vm-update.md` (the plan); section numbers below refer to it.
+
+| File             | What it is                                                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| `update-vm.sh`   | The update: stop, back up, fast-forward to the pinned commit, install, start once, smoke test. |
+| `rollback-vm.sh` | The code-only rollback (the database restore is still manual, below).                          |
+| `lib.sh`         | Shared bash for both.                                                                          |
+| `env-probe.mjs`  | Yes/no answers about the effective settings, never values.                                     |
+| `smoke-dev.mjs`  | The web module-graph crawl (below), also run by the update.                                    |
+
+**Merging is not a deploy. Running `update-vm.sh` or `rollback-vm.sh` on the VM is.** Only Nat
+runs them, or a bot Nat asked to run them for a specific merge. Never from a hub session.
+
+**Stopping the service cuts off running bot turns.** Every update and rollback stops
+`rakazo.service`, which ends whatever a bot is doing at that moment: a turn in progress is cut off
+partway through, not paused. Run them when no bot is in the middle of a turn.
+
+## First run (P1-P4, once)
+
+The scripts refuse to run (exit 2) until all of this is done. Each step only reads, except the
+dump in step 5.
+
+1. **P1, remote.** `git remote -v` in the checkout. `origin` must be the fork. Record the exact URL
+   as `origin_url`.
+2. **P2, probe.** `scripts/self-host/update-vm.sh --probe` changes nothing and prints fixed tokens:
+   the unit's commands, `unit_hash`, `postgres_stopped_by_unit`, the settings tokens
+   (`backend=compose|managed|unsupported`, `tailnet=on|off`, `dev_host`, `api_host`,
+   `supervisor_host`, and `web_port`/`api_port`/`supervisor_port` as `unset|default|other`), Serve,
+   host size, other workers and the journal mode. Stop if `backend=unsupported`, `run_with=set`,
+   any port is `other`, or `dev_host`, `api_host` or `supervisor_host` is `other`: the update does
+   not support that setup, and Nat changes it first.
+3. **P3, journal.** The probe's `journal=unit` or `journal=field`.
+4. **The config**, `~/.config/rakazo-update.conf` (not secret, nothing from `.env`):
+
+   ```ini
+   # P4: <link to the PR recording the T5 rehearsal>
+   origin_url=<P1>
+   db_backend=compose            # or managed
+   compose_project=<from the probe; compose only>
+   compose_files=<space-separated, relative to the checkout; compose only>
+   unit_hash=<from the probe>
+   tailnet=on                    # the probe's tailnet token
+   dev_host=unset                # or loopback
+   journal=unit                  # or field
+   postgres_stopped_by_unit=no   # from the probe
+   ```
+
+5. **One-time manual dump.** The VM still holds a deferred migration from 3 Dec 2026 that any
+   start applies, so a dump must exist before the script runs for the first time. The update
+   refuses until `~/backups/rakazo/` holds a readable `bootstrap-*.dump` (or a dump from an earlier
+   run). For `compose`, from the checkout:
+
+   ```sh
+   umask 077; mkdir -p ~/backups/rakazo
+   docker compose --env-file .env -p <compose_project> -f <file>... exec -T postgres \
+     sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+     > ~/backups/rakazo/bootstrap-$(date -u +%Y%m%dT%H%M%SZ).dump
+   ```
+
+   For `managed`: `docker exec rakazo-dev-postgres pg_dump -Fc -U rakazo -d rakazo >
+   ~/backups/rakazo/bootstrap-<stamp>.dump`. Credentials stay inside the container.
+6. **P4, rehearsal.** T5 (below) has passed on a scratch VM with the same backend and `tailnet`
+   setting. No live run before that.
+
+## Run an update
+
+Inside the VM, as `ubuntu`:
+
+```sh
+~/rakazo/scripts/self-host/update-vm.sh
+```
+
+When it is started through `lxc exec rakazo -- sudo -u ubuntu -i`, it sets `XDG_RUNTIME_DIR`
+itself. It copies itself to `~/.local/state/rakazo-update/run-<stamp>/` and runs from there, so
+an update runs the script version from the old commit. What it does (plan section 3.1):
+
+1. Preflight, nothing changed: lock, unit shape, backend and settings, `main` (or a hand-detached
+   `HEAD` that main leads to), origin URL, no tracked changes, no foreign listener on 5173, 3100 or
+   7091, disk space, the first-run dump.
+2. The only fetch. `origin/main` is pinned to a SHA and everything after uses that SHA, so a merge
+   during the run is picked up by the next run, not this one. It works out which `-- deferred`
+   migrations the start will hold back (new in this update) and which it will apply (held by an
+   earlier start), reading Postgres read-only inside the container.
+3. Stop the unit and wait for the ports (a unit-scoped kill if its own processes linger).
+4. Check Postgres is the same container, then dump it to `~/backups/rakazo/` (newest 10 kept).
+5. Fast-forward `main` to the pinned SHA, `pnpm install --frozen-lockfile`, `pnpm db:generate`.
+   Tracked files a lifecycle script changed are restored and named in the summary.
+6. Start once. Every start runs migrations, so it starts once. When a deferred migration is held
+   back, the Vite cache is cleared before that start, because there is no retry then.
+7. Smoke test (plan section 9): unit active, api `/health` and `/ready`, supervisor `/health`, the
+   worker (a process in the unit whose working directory is `apps/worker`; the heartbeat file is
+   supporting evidence only), loopback listeners in the unit on all three ports, web `/`, the
+   module-graph crawl, the journal, and Serve unchanged. If only the crawl or the journal check
+   failed and nothing is held back, it retries once with a cleared Vite cache.
+
+Options: `--clear-vite-cache` (clear before the start), `--apply-deferred` (allow a repair run,
+where `origin/main` has not moved, that applies held deferred migrations), `--allow-rolled-back`
+(install the commit that was rolled back), `--probe` (P2).
+
+The summary names the old and new commit, the dump, held-back and applied migrations, the number
+of starts and each check. Every run writes `~/.local/state/rakazo-update/<stamp>.log` (mode 0600);
+the newest 20 are kept. No output contains `.env` values, unit environment values or connection
+strings.
+
+### Exit codes
+
+**6, 8, 9 and 10 mean Rakazo is down.** The last line then starts with `RAKAZO IS DOWN:` and names
+the next step. Whoever ran the script relays a non-zero exit to Nat at once; there is no pager.
+
+| Code | Meaning                                                                                                                                                                              | Service after the exit                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| 0    | Updated (or repair run), smoke test passed                                                                                                                                           | running the new code                                                                         |
+| 2    | Refused before anything changed (preflight, settings, lock, first-run dump, rolled-back commit, repair run with held migrations; for the rollback, a held migration already applied) | untouched                                                                                    |
+| 3    | Not a fast forward, the fetch failed, or the fast-forward to the pinned SHA failed                                                                                                   | running the old code                                                                         |
+| 4    | Backup failed, or Postgres changed across the stop                                                                                                                                   | running the old code, restarted without a fresh backup (the summary names the previous dump) |
+| 5    | Install or generate failed on the new code; rolled back to the old code, which passed                                                                                                | running the old code                                                                         |
+| 6    | A port is still held after the stop                                                                                                                                                  | **down**                                                                                     |
+| 7    | Running, but a smoke check failed                                                                                                                                                    | running, **degraded**                                                                        |
+| 8    | The unit failed to start, or stopped during the smoke test                                                                                                                           | **down**                                                                                     |
+| 9    | `node_modules` may not match the code (install failed on the old code too, or the run was interrupted during install)                                                                | **down**, on purpose                                                                         |
+| 10   | The run stopped the unit and failed before its dump, and a start would apply a held deferred migration with no dump from this run                                                    | **down**, on purpose                                                                         |
+
+## Rollback (code only)
+
+```sh
+~/rakazo/scripts/self-host/rollback-vm.sh            # to the commit the last update started from
+~/rakazo/scripts/self-host/rollback-vm.sh --to <sha> # an older commit that main contains
+```
+
+Use it when the new code is broken and the database is fine. With the unit stopped, it forgets
+the rolled-back update's held-back deferred migrations (deletes their `_deferred_migrations` rows)
+so the next update holds them back again. Then it moves `main` back with `git reset --keep` (never
+a detached `HEAD`), installs, generates, starts once and runs the smoke test. It refuses (exit 2,
+nothing stopped) once one of those migrations was applied, for example by a manual restart: the
+old code would read what that migration dropped, and only a database restore helps.
+
+After a rollback, `update-vm.sh` refuses the same commit (exit 2) until a later one is merged, or
+until `--allow-rolled-back` is passed.
+
+**Not rehearsed yet.** Whether the old code starts on a database the new code migrated is checked
+on a scratch VM (T5 step 2) before the first live run. Until then nothing here claims that the
+code-only rollback works.
+
+## Database restore
+
+Not automated yet (`--restore-db` comes in a later PR). Every update leaves a dump with a `.meta`
+snapshot in `~/backups/rakazo/`. A restore is Nat's decision, done by hand with Nat. Never use
+`scripts/restore.sh` for it: it ends by starting the containerised services on the same ports.
+
+## Rakazo is down
+
+Read the `RAKAZO IS DOWN:` line; `~/.local/state/rakazo-update/down-since` records when.
+
+- **Exit 6:** a process outside the unit took a port during the stop. Stop that process, then
+  `systemctl --user start rakazo.service`.
+- **Exit 8:** see the journal lines printed above it. Roll back with `rollback-vm.sh` or ask Nat.
+- **Exit 9:** do not `systemctl --user start` the unit by hand: it would run the code on
+  dependencies installed for other code. Run `update-vm.sh` again when the network is back; it
+  installs and generates before its single start. After an interrupted rollback, run
+  `rollback-vm.sh` again.
+- **Exit 10:** fix whatever broke the backup (the run log says), then run `update-vm.sh` again: it
+  dumps before it starts.
+- A repair run (`origin/main` unchanged) is refused while held deferred migrations are due. Either
+  run `update-vm.sh --apply-deferred` (start on the current code and apply them) or
+  `rollback-vm.sh`.
+
+## Recovery
+
+Never run `git switch`, `git checkout`, `git reset`, `git pull` or `git clean` in the checkout
+while the unit runs: `tsx watch` and Vite pick the change up at once, which is the half-updated
+stack from the 3 Dec incident. Every move of the tree happens inside the two scripts, between a
+stop and a start. A changed tracked file, another branch, or a detached `HEAD` that `main` does
+not lead to is refused; ask Nat.
+
+**Manual restarts, reboots and systemd's restart-on-failure are migration runs too.** Each applies
+any held deferred migration, which ends the window in which a code-only rollback is safe. That is
+unchanged from before these scripts.
+
+**Tailscale Serve.** The scripts never change Serve or Funnel. They only read
+`tailscale serve status --json` before the stop and after the start, and a difference fails the
+run (exit 7). With `RAKAZO_DEV_TAILNET=1`, `dev.mjs` turns Serve off when it exits and on after
+each start, so the phone gets a connection error while the app is down. What a plain stop and the
+unit-scoped kill actually do is recorded by T5 step 4, which has not run yet.
 
 ## Check the web app by hand: `smoke-dev.mjs`
 
@@ -49,8 +230,13 @@ fails, the import really is broken at that commit.
 
 ## Tests
 
-- **T2** (`self-host.test.mjs`): `node --test scripts/self-host/self-host.test.mjs`. Runs in
-  `.github/workflows/self-host.yml` on every pull request and push to `main`.
+- **T1, T2 and T3** (`self-host.test.mjs`): `node --test scripts/self-host/self-host.test.mjs`.
+  Runs in `.github/workflows/self-host.yml` on every pull request and push to `main`. T1 runs both
+  scripts against a temp checkout and a bare remote, with the shims in `test-shims/` standing in
+  for systemd, the Postgres container, the journal, `ss`, `curl`, Tailscale and pnpm, plus a
+  logging `git`. The systemd shim holds and applies deferred migrations the way `dev.mjs`'s
+  migrate does. T2 covers `smoke-dev.mjs`. T3 pins what the scripts rely on in upstream code, so an
+  upstream merge that moves it fails CI instead of the VM.
 - **T4** (test lane, a scratch checkout, no Docker): run `pnpm install`, start only
   `pnpm --filter @rakazo/web dev`, then `node scripts/self-host/smoke-dev.mjs --root "$PWD"`. It
   passes. Then stop the dev server, add these two lines to the top of
@@ -64,3 +250,5 @@ fails, the import really is broken at that commit.
   It exits 1 with `Failed to resolve import "@rakazo/logging-missing/best-effort"` against that
   file's URL. The import has to be used: Vite drops a bare `import "…";` of a package that declares
   no side effects, and then nothing fails. Restore the file afterwards.
+- **T5** (test lane, a scratch LXD VM that matches P2, never the live VM): plan section 11.2. It
+  must pass before the first live run (P4).

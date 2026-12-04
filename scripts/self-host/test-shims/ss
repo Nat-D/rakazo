@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# T1 shim: listeners on the stack's ports. pids 101-103 are in the unit's cgroup, 999 is not.
+source "$(dirname "$0")/_common"
+line() { echo "LISTEN 0 511 $1:$2 0.0.0.0:* users:((\"node\",pid=$3,fd=20))"; }
+if [[ $(unit_state) == active ]]; then
+  line "$(knob_value web-addr 127.0.0.1)" 5173 101
+  line 127.0.0.1 3100 102
+  line 127.0.0.1 7091 103
+elif knob linger-after-stop && [[ ! -e $SHIM_STATE/killed ]]; then
+  line 127.0.0.1 5173 101
+fi
+if knob foreign; then line 127.0.0.1 5173 999; fi
+if knob foreign-after-stop && [[ $(unit_state) != active ]]; then line 127.0.0.1 5173 999; fi
+exit 0

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# T1 shim: records every git command (without -C <dir>) with the unit's state, then runs git.
+source "$(dirname "$0")/_common"
+if [[ $1 == -C ]]; then shown=("${@:3}"); else shown=("$@"); fi
+record "git[$(unit_state)] ${shown[*]}"
+exec "$SHIM_REAL_GIT" "$@"

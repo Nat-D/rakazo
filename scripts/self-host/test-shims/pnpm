@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# T1 shim: install and generate, with scripted failures.
+source "$(dirname "$0")/_common"
+record "pnpm $*"
+fails() { # knob holding the number of failures left
+  local left
+  left=$(knob_value "$1" 0)
+  ((left > 0)) || return 1
+  echo $((left - 1)) >"$K/$1"
+  echo "pnpm: $1 (simulated)"
+}
+case $1 in
+  install)
+    if knob install-hang; then
+      touch "$SHIM_STATE/install-started"
+      sleep 30
+    fi
+    fails install-fail && exit 1
+    if knob install-touch; then echo "touched by install" >>README.md; fi
+    ;;
+  db:generate) fails generate-fail && exit 1 ;;
+esac
+exit 0

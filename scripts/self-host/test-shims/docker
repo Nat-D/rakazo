@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# T1 shim: the Postgres container. SQL arrives on stdin and is answered from $SHIM_STATE/db, which
+# the systemctl shim's emulated migrate also writes.
+source "$(dirname "$0")/_common"
+record "docker $*"
+DB="$SHIM_STATE/db"
+
+pg_id() {
+  if knob pg-id-after-stop && [[ $(unit_state) != active ]]; then echo changed-id; else echo pg-id-1; fi
+}
+
+in_container() { # script dbname
+  local script=$1 db=$2 sql names n
+  case $script in
+    *pg_dump*)
+      knob dump-fail && exit 1
+      knob dump-empty && exit 0
+      printf 'PGDMP-fake-dump\n'
+      ;;
+    *pg_restore*)
+      knob restore-list-fail && exit 1
+      grep -q PGDMP && printf ';\n; Archive\n1; 0 0 TABLE DATA public _prisma_migrations owner\n'
+      ;;
+    *POSTGRES_DB*) [[ $db == "$(knob_value postgres-db sentineldb7f3a)" ]] ;;
+    *psql*)
+      sql=$(cat)
+      printf '%s\n----\n' "$sql" >>"$SHIM_STATE/sql.log"
+      knob psql-fail && { echo "psql: error" >&2; exit 2; }
+      touch "$DB/seen" "$DB/applied"
+      if [[ $sql == *to_regclass* ]]; then
+        cat "$DB/tables" 2>/dev/null || echo "false false"
+      elif [[ $sql == *"DELETE FROM"* ]]; then
+        names=$(grep -o "ARRAY\[[^]]*\]" <<<"$sql" | head -n1 | sed 's/^ARRAY//' | tr -d "[]'" | tr , '\n')
+        for n in $names; do
+          if grep -qxF "$n" "$DB/applied"; then
+            echo "ERROR:  rakazo-update: already applied" >&2
+            exit 3
+          fi
+        done
+        for n in $names; do
+          grep -vxF "$n" "$DB/seen" >"$DB/seen.tmp" || true
+          mv "$DB/seen.tmp" "$DB/seen"
+        done
+      elif [[ $sql == *"'applied ' ||"* ]]; then
+        sed 's/^/applied /' "$DB/applied"
+        if [[ $sql == *_deferred_migrations* ]]; then sed 's/^/seen /' "$DB/seen"; fi
+      else
+        echo "prisma_migrations $(wc -l <"$DB/applied")"
+        echo "extension plpgsql 1.0"
+      fi
+      ;;
+    *) exit 1 ;;
+  esac
+}
+
+if [[ $1 == compose ]]; then
+  shift
+  while [[ $# -gt 0 && ! $1 =~ ^(port|ps|exec|up)$ ]]; do shift; done
+  case $1 in
+    port) echo "127.0.0.1:$(knob_value pg-port 54320)" ;;
+    ps) pg_id ;;
+    up) exit 0 ;;
+    exec) in_container "$6" "$8" ;;
+  esac
+  exit $?
+fi
+case $1 in
+  inspect) if [[ $3 == '{{.State.Running}}' ]]; then echo true; else pg_id; fi ;;
+  exec) in_container "$6" "$8" ;;
+  start) exit 0 ;;
+  *) exit 1 ;;
+esac

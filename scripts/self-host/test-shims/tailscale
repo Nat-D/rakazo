@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# T1 shim: read-only Serve status. Any other use is recorded as forbidden.
+source "$(dirname "$0")/_common"
+record "tailscale $*"
+case "$*" in
+  "serve status --json")
+    port=5173
+    if knob serve-changed && [[ -e $SHIM_STATE/starts ]]; then port=5183; fi
+    echo "{\"Web\":{\"vm.example.ts.net:5173\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:$port\"}}}}}"
+    ;;
+  "status --json") echo '{"Self":{"DNSName":"vm.example.ts.net."}}' ;;
+  *)
+    record "FORBIDDEN tailscale $*"
+    exit 1
+    ;;
+esac
