@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# T1 shim: the api and supervisor health endpoints. The web root goes to the test's HTTP fixture
+# through the real curl; anything else (the tailnet check) fails.
+source "$(dirname "$0")/_common"
+url=${*: -1}
+record "curl $url"
+case $url in
+  "$RAKAZO_UPDATE_WEB_BASE"/) exec "$SHIM_REAL_CURL" "$@" ;;
+esac
+[[ $(unit_state) == active ]] || exit 7
+case $url in
+  http://127.0.0.1:3100/health) knob api-down && exit 22 ;;
+  http://127.0.0.1:3100/ready | http://127.0.0.1:7091/health) ;;
+  *) exit 7 ;;
+esac
+exit 0

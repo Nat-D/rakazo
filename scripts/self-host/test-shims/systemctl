@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# T1 shim: the rakazo.service user unit. A start emulates dev.mjs's migrate (a deferred migration
+# is held the first time a start sees it and applied by the next), then stamps the fake /proc
+# start times and the worker heartbeat.
+source "$(dirname "$0")/_common"
+record "systemctl $*"
+args=" $* "
+args=${args/ --user / }
+# shellcheck disable=SC2086
+set -- $args
+DB="$SHIM_STATE/db"
+
+migrate() {
+  local dir="$RAKAZO_UPDATE_ROOT/packages/db/prisma/migrations" m held=()
+  touch "$DB/seen" "$DB/applied"
+  echo "true true" >"$DB/tables"
+  for m in $(ls "$dir"); do
+    grep -qxF "$m" "$DB/applied" && continue
+    if [[ $(head -c 11 "$dir/$m/migration.sql") == "-- deferred" ]]; then
+      if grep -qxF "$m" "$DB/seen"; then echo "$m" >>"$DB/applied"; else
+        echo "$m" >>"$DB/seen"
+        held+=("$m")
+      fi
+    else
+      echo "$m" >>"$DB/applied"
+    fi
+  done
+  if ((${#held[@]})); then
+    echo "Holding back until the next migration run: $(printf '%s, ' "${held[@]}" | sed 's/, $//')" >>"$SHIM_STATE/journal"
+  fi
+}
+
+start() {
+  local n now ticks pid
+  n=$(($(cat "$SHIM_STATE/starts" 2>/dev/null || echo 0) + 1))
+  echo "$n" >"$SHIM_STATE/starts"
+  rm -f "$SHIM_STATE/killed"
+  migrate
+  if [[ -f $K/on-start ]]; then bash "$K/on-start"; fi
+  echo "[dev] start $n" >>"$SHIM_STATE/journal"
+  if [[ -f $K/journal-on-start ]]; then cat "$K/journal-on-start" >>"$SHIM_STATE/journal"; fi
+  if [[ $(knob_value start-result active) != active ]]; then
+    knob_value start-result >"$SHIM_STATE/unit.state"
+    echo "Error: the dev server failed" >>"$SHIM_STATE/journal"
+    return 0
+  fi
+  echo active >"$SHIM_STATE/unit.state"
+  now=$(date +%s%3N)
+  ticks=$(((now + 500) * $(getconf CLK_TCK) / 1000))
+  for pid in $(ls "$RAKAZO_UPDATE_PROC" | grep -E '^[0-9]+$'); do
+    echo "$pid (node) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 $ticks 0 0" >"$RAKAZO_UPDATE_PROC/$pid/stat"
+  done
+  if knob stale-heartbeat; then now=1000; fi
+  echo "{\"heartbeat\": $((now + 1))}" >"$RAKAZO_UPDATE_HEARTBEAT_FILE"
+  return 0
+}
+
+case "$1" in
+  cat) cat "$SHIM_STATE/unit.txt" ;;
+  show-environment) cat "$SHIM_STATE/manager.env" 2>/dev/null ;;
+  show)
+    if [[ $* == *KillMode* ]]; then
+      printf 'KillMode=control-group\nTimeoutStopUSec=1min 30s\n'
+    else
+      printf 'Environment=%s\n' "$(cat "$SHIM_STATE/unit.env" 2>/dev/null)"
+      printf 'EnvironmentFiles=%s\n' "$(cat "$SHIM_STATE/unit.envfiles" 2>/dev/null)"
+    fi
+    ;;
+  is-active)
+    s=$(unit_state)
+    echo "$s"
+    [[ $s == active ]]
+    ;;
+  stop)
+    echo inactive >"$SHIM_STATE/unit.state"
+    if [[ -f $K/on-stop ]]; then bash "$K/on-stop"; fi
+    ;;
+  start | restart) start ;;
+  kill) touch "$SHIM_STATE/killed" ;;
+  *) exit 1 ;;
+esac

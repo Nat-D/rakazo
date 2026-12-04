@@ -1,0 +1,7 @@
+# shellcheck shell=bash
+# Shared by the T1 shims (self-host.test.mjs). State lives in $SHIM_STATE; knobs in $SHIM_STATE/knobs.
+K="$SHIM_STATE/knobs"
+knob() { [[ -e $K/$1 ]]; }
+knob_value() { cat "$K/$1" 2>/dev/null || echo "${2:-}"; }
+record() { printf '%s\n' "$*" >>"$SHIM_STATE/calls.log"; }
+unit_state() { cat "$SHIM_STATE/unit.state" 2>/dev/null || echo active; }
