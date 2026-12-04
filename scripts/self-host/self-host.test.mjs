@@ -1328,12 +1328,138 @@ describe("T1: code-only rollback", { concurrency: 4 }, () => {
       assert.ok(!readdirSync(w.state).some((f) => f.startsWith("run-")), "the copy is removed");
     }),
   );
+});
 
-  test("--restore-db is not part of this version", () =>
+describe("T1: rollback with --restore-db", { concurrency: 4 }, () => {
+  const INIT = "20260101000000_init";
+  const TIMEZONE = Buffer.from("timezone=UTC").toString("hex");
+  const restoreArgs = (stamp) => ["--restore-db", "--yes-lose-writes-since", stamp];
+  const sqlLog = (w) => readOr(path.join(w.shim, "sql.log")).split("----");
+  const shimDb = (w, name) => existsSync(path.join(w.shim, name));
+  // The restore prints the kept database's name for Nat; that is the one place the name appears.
+  const assertNoSecretsBesideNames = (text) =>
+    assertNoSecrets(text.replace(/sentineldb7f3a_(prerollback|restore)_/g, "<db>_$1_"));
+  /** An update holds a deferred migration back, then a manual restart applies it: the case only a
+   * restore can roll back. Returns the dump's stamp and the commit the update installed. */
+  async function updatedThenApplied(w) {
+    const fresh = w.push(migration(DEFERRED, true));
+    const r = await w.update();
+    assert.equal(r.code, 0, r.all);
+    w.setDb("applied", [INIT, DEFERRED]);
+    const stamp = /^rakazo-(\d{8}T\d{6}Z)-/.exec(
+      path.basename(w.stateKey("last-run", "backup")),
+    )[1];
+    return { stamp, fresh, calls: w.calls().split("\n").length, starts: w.starts() };
+  }
+
+  test("a missing or mismatched --yes-lose-writes-since is refused before any stop", () =>
     withWorld({}, async (w) => {
-      const r = await w.rollback(["--restore-db"]);
-      assert.equal(r.code, 2);
-      assert.match(r.stderr, /not available yet/);
+      const { calls } = await updatedThenApplied(w);
+      const missing = await w.rollback(["--restore-db"]);
+      assert.equal(missing.code, 2, missing.all);
+      assert.match(missing.stderr, /pass --yes-lose-writes-since <the dump's stamp>/);
+      const wrong = await w.rollback(restoreArgs("20200101T000000Z"));
+      assert.equal(wrong.code, 2, wrong.all);
+      assert.match(wrong.stdout, /does not match the dump's stamp/);
+      const later = w.calls().split("\n").slice(calls);
+      assert.ok(!later.some((l) => /^systemctl --user (stop|kill)/.test(l)), later.join("\n"));
+      assert.ok(!later.some((l) => /--exit-on-error/.test(l)));
+    }));
+
+  test("restores into a temp database, checks it, swaps it in and keeps the previous one", () =>
+    withWorld({}, async (w) => {
+      writeFileSync(path.join(w.shim, "db", "settings"), `${TIMEZONE}\n`);
+      const { stamp, fresh, calls } = await updatedThenApplied(w);
+      const r = await w.rollback(restoreArgs(stamp));
+      assert.equal(r.code, 0, r.all);
+      assert.equal(w.head(), w.old);
+      assert.equal(w.branch(), "main");
+      assert.equal(w.stateKey("rolled-back", "from"), fresh);
+      assert.deepEqual(w.db("applied"), [INIT], "the database from before the update");
+      assert.deepEqual(w.db("seen"), []);
+      assert.deepEqual(w.db("settings"), [TIMEZONE], "the dump's database settings are set again");
+      assert.ok(shimDb(w, "db-keep") && !shimDb(w, "db-tmp"));
+      assert.deepEqual(readOr(path.join(w.shim, "db-keep/applied")).split("\n").filter(Boolean), [
+        INIT,
+        DEFERRED,
+      ]);
+      const keep = /sentineldb7f3a_prerollback_\d{8}T\d{6}Z/.exec(r.stdout)?.[0];
+      assert.ok(keep, r.stdout);
+      assert.ok(r.stdout.includes(`DROP DATABASE "${keep}";`));
+      assert.ok(!sqlLog(w).some((q) => q.includes("DROP DATABASE")), "nothing is dropped");
+      assert.ok(readdirSync(w.backups).some((f) => /^pre-rollback-.*\.dump$/.test(f)));
+      const later = w.calls().split("\n").slice(calls);
+      const at = (pattern) => later.findIndex((line) => pattern.test(line));
+      assert.ok(at(/^systemctl --user stop/) < at(/pg_dump/));
+      assert.ok(at(/pg_dump/) < at(/--exit-on-error/));
+      assert.ok(at(/--exit-on-error/) < at(/^git\[inactive\] reset/));
+      assert.ok(at(/^git\[inactive\] reset/) < at(/^systemctl --user restart/));
+      assert.equal(later.filter((l) => /^systemctl --user (re)?start/.test(l)).length, 1);
+      assert.ok(!later.some((l) => /FORBIDDEN|^docker run/.test(l)));
+      assertNoSecretsBesideNames(r.all);
+    }));
+
+  test("a temp database that does not match the .meta is dropped; the live one is untouched and restarted", () =>
+    withWorld({}, async (w) => {
+      const { stamp, fresh, starts } = await updatedThenApplied(w);
+      w.knob("verify-mismatch");
+      const r = await w.rollback(restoreArgs(stamp));
+      assert.equal(r.code, 4, r.all);
+      assert.match(r.stdout, /does not match the dump's \.meta \(differing lines: owner 1\)/);
+      assert.deepEqual(w.db("applied"), [INIT, DEFERRED]);
+      assert.ok(!shimDb(w, "db-tmp") && !shimDb(w, "db-keep"));
+      assert.ok(sqlLog(w).some((q) => q.includes("WITH (FORCE)', :'tmp')")));
+      assert.ok(!sqlLog(w).some((q) => q.includes("RENAME")));
+      assert.equal(w.head(), fresh);
+      assert.equal(w.starts(), starts + 1);
+      assert.equal(w.unitState(), "active");
+      assert.ok(!r.stdout.includes("RAKAZO IS DOWN"));
+      assertNoSecrets(r.all);
+    }));
+
+  test("a failed second rename renames the live database back, drops the temp one and restarts", () =>
+    withWorld({}, async (w) => {
+      const { stamp, fresh, starts } = await updatedThenApplied(w);
+      w.knob("rename2-fail");
+      const r = await w.rollback(restoreArgs(stamp));
+      assert.equal(r.code, 4, r.all);
+      assert.match(r.stdout, /renamed the previous database back/);
+      assert.deepEqual(w.db("applied"), [INIT, DEFERRED]);
+      assert.ok(!shimDb(w, "db-tmp") && !shimDb(w, "db-keep"));
+      assert.ok(sqlLog(w).some((q) => q.includes("RENAME TO %I', :'keep', :'db')")));
+      assert.equal(w.head(), fresh);
+      assert.equal(w.starts(), starts + 1);
+      assert.equal(w.unitState(), "active");
+    }));
+
+  test("when renaming back fails too, nothing is dropped and the unit stays down (exit 11)", () =>
+    withWorld({}, async (w) => {
+      const { stamp, starts } = await updatedThenApplied(w);
+      w.knob("rename2-fail");
+      w.knob("revert-fail");
+      const r = await w.rollback(restoreArgs(stamp));
+      assert.equal(r.code, 11, r.all);
+      assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN: no database has the live name/);
+      assert.ok(shimDb(w, "db-tmp") && shimDb(w, "db-keep"));
+      assert.ok(!sqlLog(w).some((q) => q.includes("DROP DATABASE")));
+      assert.equal(w.starts(), starts);
+      assert.ok(w.stateFile("down-since"));
+      assertNoSecretsBesideNames(r.all);
+    }));
+
+  test("catalog snapshots and dump lists of megabytes do not trip pipefail", () =>
+    withWorld({}, async (w) => {
+      w.knob("catalog-long");
+      w.knob("restore-list-long");
+      const { stamp } = await updatedThenApplied(w);
+      w.knob("verify-mismatch");
+      const mismatch = await w.rollback(restoreArgs(stamp));
+      assert.equal(mismatch.code, 4, mismatch.all);
+      assert.match(mismatch.stdout, /differing lines: owner 1\)/);
+      w.unknob("verify-mismatch");
+      const r = await w.rollback(restoreArgs(stamp));
+      assert.equal(r.code, 0, r.all);
+      assert.deepEqual(w.db("applied"), [INIT]);
     }));
 });
 
@@ -1360,6 +1486,9 @@ describe("T3: contract pins", () => {
       'run(cli, ["serve", `--https=${webPort}`, "off"]);',
       'process.on("exit", () => tailnet.stop());',
       'migrationNames("origin/main")',
+      // Branch-database pruning drops only databases with its comment, so a kept
+      // <db>_prerollback_<stamp> from rollback-vm.sh --restore-db is left alone.
+      "FROM pg_database d JOIN pg_shdescription c ON c.objoid = d.oid\n        WHERE c.description LIKE $1 || '%'",
       'const runWith = setting("RAKAZO_DEV_RUN_WITH")',
       'const url = setting("DATABASE_URL");\n  const migrationUrl = setting("DATABASE_MIGRATION_URL") || url;',
     );

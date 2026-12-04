@@ -1,21 +1,92 @@
 #!/usr/bin/env bash
 # T1 shim: the Postgres container. SQL arrives on stdin and is answered from $SHIM_STATE/db, which
-# the systemctl shim's emulated migrate also writes.
+# the systemctl shim's emulated migrate also writes. For --restore-db, db-tmp is the temp database
+# and db-keep the renamed previous one; a rename moves the directory.
 source "$(dirname "$0")/_common"
 record "docker $*"
 DB="$SHIM_STATE/db"
+TMPDB="$SHIM_STATE/db-tmp"
+KEEPDB="$SHIM_STATE/db-keep"
 
 pg_id() {
   if knob pg-id-after-stop && [[ $(unit_state) != active ]]; then echo changed-id; else echo pg-id-1; fi
 }
 
-in_container() { # script dbname
-  local script=$1 db=$2 sql names n
+log_sql() { printf '%s\n----\n' "$1" >>"$SHIM_STATE/sql.log"; }
+refuse() { echo "ERROR:  $1 (simulated)" >&2; exit 3; }
+
+# The .meta snapshot query, answered for one database directory.
+snapshot() { # dir sql
+  local d=$1 sql=$2
+  if [[ $sql == *"'prisma_migrations ' ||"* ]]; then echo "prisma_migrations $(wc -l <"$d/applied")"; fi
+  if [[ $sql == *"'deferred ' ||"* ]]; then sed 's/^/deferred /' "$d/seen" | sort; fi
+  echo "extension plpgsql 1.0"
+  # About 2 MiB of catalog lines, so a reader that stops early leaves writes that get SIGPIPE.
+  if knob catalog-long; then yes 'owner r public.example_table example_owner' | head -n 50000; fi
+  if [[ -f $d/settings ]]; then sed 's/^/dbsetting /' "$d/settings" | sort; fi
+  if [[ -f $d/comment ]]; then sed 's/^/dbcomment /' "$d/comment"; fi
+  return 0
+}
+
+# psql on the maintenance database: create, rename and drop databases, set their settings.
+admin() {
+  local sql line hex
+  sql=$(cat)
+  log_sql "$sql"
+  if [[ $sql == *"CREATE DATABASE"* ]]; then
+    knob create-fail && refuse "could not create"
+    [[ -e $TMPDB ]] && refuse "temp exists"
+    mkdir "$TMPDB"
+  elif [[ $sql == *"DROP DATABASE"* ]]; then
+    [[ $sql == *"DROP DATABASE IF EXISTS %I WITH (FORCE)', :'tmp')"* ]] || { record "FORBIDDEN drop"; exit 9; }
+    rm -rf "$TMPDB"
+  elif [[ $sql == *"RENAME TO %I', :'db', :'keep')"* ]]; then
+    knob rename1-fail && refuse "database is being accessed by other users"
+    mv "$DB" "$KEEPDB"
+  elif [[ $sql == *"RENAME TO %I', :'tmp', :'db')"* ]]; then
+    knob rename2-fail && refuse "rename failed"
+    mv "$TMPDB" "$DB"
+  elif [[ $sql == *"RENAME TO %I', :'keep', :'db')"* ]]; then
+    knob revert-fail && refuse "rename back failed"
+    mv "$KEEPDB" "$DB"
+  elif [[ $sql == *"count(*) FROM pg_database WHERE datname = :'db'"* ]]; then
+    if [[ -d $DB ]]; then echo 1; else echo 0; fi
+  else
+    while IFS= read -r line; do
+      if [[ $line == *"ALTER DATABASE %I SET %I"* ]]; then
+        for hex in $(grep -o "decode('[0-9a-f]*'" <<<"$line" | sed "s/^decode('//;s/'$//"); do
+          echo "$hex" >>"$TMPDB/settings"
+        done
+      elif [[ $line == *"COMMENT ON DATABASE"* ]]; then
+        grep -o "decode('[0-9a-f]*'" <<<"$line" | sed "s/^decode('//;s/'$//" >"$TMPDB/comment"
+      fi
+    done <<<"$sql"
+  fi
+}
+
+in_container() {
+  local script=$1 db=$2 sql names n kind rest
   case $script in
     *pg_dump*)
       knob dump-fail && exit 1
       knob dump-empty && exit 0
       printf 'PGDMP-fake-dump\n'
+      # What a restore brings back: the migration tables at the time of the dump.
+      sed 's/^/applied /' "$DB/applied" 2>/dev/null
+      sed 's/^/seen /' "$DB/seen" 2>/dev/null
+      ;;
+    *--exit-on-error*)
+      knob restore-fail && { cat >/dev/null; echo "pg_restore: error: simulated" >&2; exit 1; }
+      [[ -d $TMPDB ]] || exit 1
+      : >"$TMPDB/applied"
+      : >"$TMPDB/seen"
+      echo "true true" >"$TMPDB/tables"
+      while read -r kind rest; do
+        case $kind in
+          applied) echo "$rest" >>"$TMPDB/applied" ;;
+          seen) echo "$rest" >>"$TMPDB/seen" ;;
+        esac
+      done
       ;;
     *pg_restore*)
       knob restore-list-fail && exit 1
@@ -27,9 +98,17 @@ in_container() { # script dbname
       if knob restore-list-long; then yes '2; 0 0 INDEX public idx_example owner' | head -n 50000; fi
       ;;
     *POSTGRES_DB*) [[ $db == "$(knob_value postgres-db sentineldb7f3a)" ]] ;;
+    *"-d postgres "*) admin ;;
+    *_restore_*)
+      sql=$(cat)
+      log_sql "$sql"
+      [[ -d $TMPDB ]] || exit 2
+      snapshot "$TMPDB" "$sql"
+      if knob verify-mismatch; then echo "owner r public.extra_table example_owner"; fi
+      ;;
     *psql*)
       sql=$(cat)
-      printf '%s\n----\n' "$sql" >>"$SHIM_STATE/sql.log"
+      log_sql "$sql"
       knob psql-fail && { echo "psql: error" >&2; exit 2; }
       touch "$DB/seen" "$DB/applied"
       if [[ $sql == *to_regclass* ]]; then
@@ -50,8 +129,7 @@ in_container() { # script dbname
         sed 's/^/applied /' "$DB/applied"
         if [[ $sql == *_deferred_migrations* ]]; then sed 's/^/seen /' "$DB/seen"; fi
       else
-        echo "prisma_migrations $(wc -l <"$DB/applied")"
-        echo "extension plpgsql 1.0"
+        snapshot "$DB" "$sql"
       fi
       ;;
     *) exit 1 ;;

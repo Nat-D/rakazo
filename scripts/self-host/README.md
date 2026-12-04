@@ -6,7 +6,7 @@ Scripts for updating the fork's self-hosted VM safely. The design is in
 | File             | What it is                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
 | `update-vm.sh`   | The update: stop, back up, fast-forward to the pinned commit, install, start once, smoke test. |
-| `rollback-vm.sh` | The code-only rollback (the database restore is still manual, below).                          |
+| `rollback-vm.sh` | The rollback: code only, or with `--restore-db` the database too (not rehearsed yet, below).   |
 | `lib.sh`         | Shared bash for both.                                                                          |
 | `env-probe.mjs`  | Yes/no answers about the effective settings, never values.                                     |
 | `smoke-dev.mjs`  | The web module-graph crawl (below), also run by the update.                                    |
@@ -107,7 +107,7 @@ strings.
 
 ### Exit codes
 
-**6, 8, 9 and 10 mean Rakazo is down.** The last line then starts with `RAKAZO IS DOWN:` and names
+**6, 8, 9, 10 and 11 mean Rakazo is down.** The last line then starts with `RAKAZO IS DOWN:` and names
 the next step. Whoever ran the script relays a non-zero exit to Nat at once; there is no pager.
 
 | Code | Meaning                                                                                                                                                                                                               | Service after the exit                                                                       |
@@ -115,13 +115,14 @@ the next step. Whoever ran the script relays a non-zero exit to Nat at once; the
 | 0    | Updated (or repair run), smoke test passed                                                                                                                                                                            | running the new code                                                                         |
 | 2    | Refused before anything changed (preflight, settings, lock, first-run dump, rolled-back commit, repair run with held migrations; for the rollback, a held migration already applied, before the stop or while it ran) | untouched (applied while the rollback ran: restarted on the unchanged tree)                  |
 | 3    | Not a fast forward, the fetch failed, or the fast-forward to the pinned SHA failed                                                                                                                                    | running the old code                                                                         |
-| 4    | Backup failed, or Postgres changed across the stop                                                                                                                                                                    | running the old code, restarted without a fresh backup (the summary names the previous dump) |
+| 4    | Backup failed, or Postgres changed across the stop; for `--restore-db`, the safety dump, the restore into the temp database, its check or a rename failed (the live database is untouched, the temp one dropped)      | running the old code, restarted without a fresh backup (the summary names the previous dump) |
 | 5    | Install or generate failed on the new code; rolled back to the old code, which passed                                                                                                                                 | running the old code                                                                         |
 | 6    | A port is still held after the stop                                                                                                                                                                                   | **down**                                                                                     |
 | 7    | Running, but a smoke check failed                                                                                                                                                                                     | running, **degraded**                                                                        |
 | 8    | The unit failed to start, or stopped during the smoke test                                                                                                                                                            | **down**                                                                                     |
 | 9    | `node_modules` may not match the code (install failed on the old code too, the run was interrupted during install, or the fast-forward failed in the run after such an interruption)                                  | **down**, on purpose                                                                         |
 | 10   | The run stopped the unit and failed before its dump, and a start would apply a held deferred migration with no dump from this run                                                                                     | **down**, on purpose                                                                         |
+| 11   | `--restore-db`: a rename failed halfway and could not be undone, so no database has the live name                                                                                                                     | **down**, on purpose                                                                         |
 
 If the unit was not running when the run started, a failure after the stop leaves it down: exits
 2, 3 and 4 then also end with `RAKAZO IS DOWN:` and write `down-since`.
@@ -138,7 +139,7 @@ the rolled-back update's held-back deferred migrations (deletes their `_deferred
 so the next update holds them back again. Then it moves `main` back with `git reset --keep` (never
 a detached `HEAD`), installs, generates, starts once and runs the smoke test. It refuses (exit 2,
 nothing stopped) once one of those migrations was applied, for example by a manual restart: the
-old code would read what that migration dropped, and only a database restore helps.
+old code would read what that migration dropped, and only `--restore-db` helps.
 
 After a rollback, `update-vm.sh` refuses the same commit (exit 2) until a later one is merged, or
 until `--allow-rolled-back` is passed.
@@ -147,11 +148,57 @@ until `--allow-rolled-back` is passed.
 on a scratch VM (T5 step 2) before the first live run. Until then nothing here claims that the
 code-only rollback works.
 
-## Database restore
+## Database restore (`--restore-db`)
 
-Not automated yet (`--restore-db` comes in a later PR). Every update leaves a dump with a `.meta`
-snapshot in `~/backups/rakazo/`. A restore is Nat's decision, done by hand with Nat. Never use
-`scripts/restore.sh` for it: it ends by starting the containerised services on the same ports.
+**Not rehearsed yet.** T5 step 3 restores a dump on a scratch VM and checks `/ready`, a login and
+a read in the app. Until it passes, nothing here claims that the restore works. A restore is Nat's
+decision.
+
+```sh
+~/rakazo/scripts/self-host/rollback-vm.sh --restore-db --yes-lose-writes-since <stamp>
+~/rakazo/scripts/self-host/rollback-vm.sh --restore-db --yes-lose-writes-since <stamp> --to <sha> --dump <path>
+```
+
+Use it when a migration damaged data, or the old code cannot run on the migrated schema (the
+code-only rollback refuses once a held-back migration was applied). **Every write since the dump is
+lost.** `<stamp>` is the time in the dump's name, `rakazo-<stamp>-<commit>.dump` (the update's
+summary prints the command with it); anything else is refused before the stop. Without `--to` and
+`--dump` it restores the last update's dump and moves the code to the commit that update started
+from. With them, the dump must have been taken on that commit, and `--to` may name the current
+commit to restore the database only.
+
+After the same preflight and stop as the code-only rollback:
+
+1. A safety dump of the current database, `~/backups/rakazo/pre-rollback-<run stamp>.dump`, never
+   pruned.
+2. Inside the Postgres container: create `<db>_restore_<run stamp>` owned by the current
+   database's owner, `pg_restore --exit-on-error --single-transaction --no-owner --role=<owner>`
+   the dump into it, set the database settings and comment the dump's `.meta` recorded, and
+   compare it with that `.meta`: `_prisma_migrations` row count, deferred migrations, extensions,
+   schemas, owners, and the `rakazo_app` grants and default privileges.
+3. Only then end any connection to the live database, rename it to
+   `<db>_prerollback_<run stamp>`, and rename the temp database to `<db>`.
+4. The code-only steps: `main` back to the target, install, generate, one start, smoke test.
+   Nothing is forgotten: the restored database predates the update.
+
+Before the renames, any failure leaves the live database untouched: the temp database is dropped,
+the unit starts on the code it was on, exit 4. If the second rename fails, the first is renamed
+back (exit 4). If that fails too, nothing is dropped and the unit stays down (exit 11).
+
+**The previous database is never dropped by the script.** The summary prints its name and the
+`DROP DATABASE` command; this is the only output that names the database. Nat runs the command
+once the restored app is checked, from the checkout, inside the container (`compose`; for
+`managed`, `docker exec -i rakazo-dev-postgres psql -U rakazo -d postgres`):
+
+```sh
+docker compose --env-file .env -p <compose_project> -f <file>... exec -T postgres \
+  sh -c 'exec psql -U "$POSTGRES_USER" -d postgres' <<'SQL'
+DROP DATABASE "<db>_prerollback_<run stamp>";
+SQL
+```
+
+Never use `scripts/restore.sh` instead: it ends by starting the containerised services on the
+same ports.
 
 ## Rakazo is down
 
@@ -163,7 +210,13 @@ Read the `RAKAZO IS DOWN:` line; `~/.local/state/rakazo-update/down-since` recor
 - **Exit 9:** do not `systemctl --user start` the unit by hand: it would run the code on
   dependencies installed for other code. Run `update-vm.sh` again when the network is back; it
   installs and generates before its single start. After an interrupted rollback, run
-  `rollback-vm.sh` again.
+  `rollback-vm.sh` again (without `--restore-db`).
+- **Exit 11:** a `--restore-db` swap stopped halfway and could not be undone, so no database has
+  the live name. Do not start the unit: for the `managed` backend `dev.mjs` would create an empty
+  database. The `RAKAZO IS DOWN:` line names both databases; ask Nat.
+- **After `--restore-db` swapped the database** but failed before the old code started, the unit
+  stays down whatever the exit code: the newer code would migrate the restored database. Run
+  `rollback-vm.sh` without `--restore-db` to finish.
 - **Exit 10:** fix whatever broke the backup (the run log says), then run `update-vm.sh` again: it
   dumps before it starts.
 - **Exit 2, 3 or 4 with `RAKAZO IS DOWN:`:** the unit was not running when the run started, and
@@ -266,3 +319,10 @@ Where the scripts are stricter than the wording of `docs/plans/self-host-vm-upda
 - Step 6: when the run continues after a cut-off run (the `deps-untrusted` mark was already there)
   and the fast-forward fails, the mark stays and the run exits 9 without a start. The plan clears
   the mark when `HEAD` is back on `OLD`, but `node_modules` is then whatever the cut-off run left.
+- `--restore-db` sets the `.meta` database settings and comment on the temp database before the
+  renames, not after: the end state is the same, the check covers them, and a failure there leaves
+  the live database untouched. The temp, kept and safety-dump names use this run's stamp, so two
+  restores of one dump never collide. The plan names no code for a rename that cannot be undone;
+  it is exit 11, down.
+- After the swap, the trap never starts the code the rollback began on (it would migrate the
+  restored database again); only the rollback target starts.
