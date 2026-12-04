@@ -1,0 +1,26 @@
+# Fork-only: tests for scripts/self-host (docs/plans/self-host-vm-update.md, section 11). No path
+# filter, so upstream merges that move what the scripts rely on run it too. Node built-ins only,
+# no install.
+name: Self-host scripts
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Self-host script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - run: node --test scripts/self-host/self-host.test.mjs
