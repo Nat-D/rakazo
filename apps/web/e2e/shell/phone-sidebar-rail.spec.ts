@@ -38,10 +38,13 @@ async function prepareOnboarding(page: Page) {
   );
 }
 
-/** Pads Chief's thread so its transcript scrolls, plus a computer card when asked. */
-async function padChiefThread(page: Page, chiefId: string, computerCard: boolean) {
+/**
+ * Pads the group's thread so its transcript scrolls, plus a computer card from `botId` when asked.
+ * A group because a bot chat opened by URL paints from the bootstrap's thread, not threads/get.
+ */
+async function padGroupThread(page: Page, groupId: string, botId: string, computerCard: boolean) {
   await page.route("**/rpc/threads/get", async (route) => {
-    if (!(route.request().postData() ?? "").includes(chiefId)) {
+    if (!(route.request().postData() ?? "").includes(groupId)) {
       await route.continue();
       return;
     }
@@ -60,7 +63,7 @@ async function padChiefThread(page: Page, chiefId: string, computerCard: boolean
       threadId: snap.threadId,
       seq: base + index + 1,
       role: "bot",
-      botId: chiefId,
+      botId,
       blocks: [{ kind: "text", text: `Filler message ${index + 1} so the transcript scrolls.` }],
       createdAt: new Date().toISOString(),
     }));
@@ -71,7 +74,7 @@ async function padChiefThread(page: Page, chiefId: string, computerCard: boolean
             threadId: snap.threadId,
             seq: base + filler.length + 1,
             role: "bot",
-            botId: chiefId,
+            botId,
             blocks: [{ kind: "computer", state: "Needs you", text: "Sign in to continue." }],
             createdAt: new Date().toISOString(),
           },
@@ -116,7 +119,12 @@ async function mockComputer(page: Page, botId: string) {
   await page.route("**/rpc/computer/heartbeat", (route) => fulfill(route, { ok: true }));
 }
 
-async function setUp(page: Page, label: string, { computerCard = false } = {}): Promise<Bots> {
+/** `inGroup` opens the padded group chat; otherwise Chief's chat. */
+async function setUp(
+  page: Page,
+  label: string,
+  { computerCard = false, inGroup = false } = {},
+): Promise<Bots> {
   await prepareOnboarding(page);
   await signup(page, `phone-rail-${label}-${Date.now()}@rakazo.test`, "password12", "Rail Test");
   await completeOnboarding(page);
@@ -131,17 +139,18 @@ async function setUp(page: Page, label: string, { computerCard = false } = {}): 
         computerMode: "team",
       })
     ).id;
-  const bots = {
-    chief,
-    research: await create("Research"),
-    short: await create("A"),
-    long: await create(LONG_NAME),
-    thai: await create(THAI_NAME),
-  };
+  const research = await create("Research");
+  const short = await create("A");
+  const long = await create(LONG_NAME);
+  const thai = await create(THAI_NAME);
+  const group = (
+    await rpc<{ id: string }>(page, "groups/create", { name: "Rail team", botIds: [chief, short] })
+  ).id;
+  const bots = { chief, research, short, long, thai };
   await rpc(page, "threads/markUnread", { botId: bots.research });
-  await padChiefThread(page, chief, computerCard);
+  await padGroupThread(page, group, chief, computerCard);
   if (computerCard) await mockComputer(page, chief);
-  await page.goto(`/app/${chief}`);
+  await page.goto(inGroup ? `/app/g/${group}` : `/app/${chief}`);
   await expect(page.getByRole("button", { name: "Open navigation" })).toBeVisible();
   return bots;
 }
@@ -227,7 +236,7 @@ for (const viewport of RAIL_VIEWPORTS) {
     test("the rail shows named avatars and keeps the drawer, chat and edge swipe working", async ({
       page,
     }, testInfo) => {
-      const bots = await setUp(page, String(viewport.width));
+      const bots = await setUp(page, String(viewport.width), { inGroup: true });
       const sidebar = page.getByTestId("bots-sidebar");
       const closeNavigation = page.getByRole("button", { name: "Close navigation" });
       await turnOnRail(page);
@@ -332,6 +341,16 @@ for (const viewport of RAIL_VIEWPORTS) {
       // A vertical drag just right of the rail scrolls the transcript.
       const transcript = page.getByTestId("transcript");
       expect(await hitsInside(page, { x: 80, y: 420 }, '[data-testid="transcript"]')).toBe(true);
+      await expect(
+        transcript.getByText("Filler message 30 so the transcript scrolls."),
+      ).toBeVisible();
+      await expect
+        .poll(() => transcript.evaluate((node) => node.scrollHeight - node.clientHeight))
+        .toBeGreaterThan(300);
+      // Start from the end so the upward drag below has room to move.
+      await transcript.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
       const before = await transcript.evaluate((node) => node.scrollTop);
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Input.synthesizeScrollGesture", {
@@ -446,7 +465,7 @@ for (const viewport of [
     test("the computer overlay paints over the rail and makes it inert", async ({
       page,
     }, testInfo) => {
-      await setUp(page, `computer-${viewport.width}`, { computerCard: true });
+      await setUp(page, `computer-${viewport.width}`, { computerCard: true, inGroup: true });
       const sidebar = page.getByTestId("bots-sidebar");
       await turnOnRail(page);
 
