@@ -37,7 +37,18 @@ before(() => {
 });
 after(() => rmSync(root, { recursive: true, force: true }));
 
-const canaryPath = () => `/@fs${root}/${CANARIES[0]}`;
+const canaryPath = (index = 0, at = root) => `/@fs${at}/${CANARIES[index]}`;
+
+/** A --root holding only the canaries whose index is listed. */
+function rootWith(indexes) {
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "smoke-dev-older-")));
+  for (const index of indexes) {
+    const file = path.join(dir, ...CANARIES[index].split("/"));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "export {};\n");
+  }
+  return dir;
+}
 
 const page = (entry = "/src/main.tsx") => `<!doctype html><html><head>
 <script type="module">import { injectIntoGlobalHook } from "/@react-refresh";</script>
@@ -46,8 +57,9 @@ const page = (entry = "/src/main.tsx") => `<!doctype html><html><head>
 
 const js = (body) => ({ status: 200, type: "text/javascript", body });
 
-// A clean graph using every import form Vite's output contains.
-function cleanGraph() {
+// A clean graph using every import form Vite's output contains. Each canary present in `at` is
+// served; the first is also imported by main.tsx.
+function cleanGraph(at = root) {
   return {
     "/": { status: 200, type: "text/html", body: page() },
     "/@react-refresh": js("export const injectIntoGlobalHook = () => {};"),
@@ -58,7 +70,9 @@ function cleanGraph() {
         'import { createHotContext as __vite__createHotContext } from "/@vite/client";',
         'import "/src/styles.css";',
         'import React from "/node_modules/.vite/deps/react.js?v=abc";',
-        `import { math } from "${canaryPath()}";`,
+        existsSync(path.join(at, ...CANARIES[0].split("/")))
+          ? `import { math } from "${canaryPath(0, at)}";`
+          : "",
         'export * from "/src/reexported.ts";',
         `const s = "${SENTINEL}";`,
         "/**",
@@ -71,8 +85,12 @@ function cleanGraph() {
     "/src/styles.css": js("const __vite__css = 'body{}';"),
     "/node_modules/.vite/deps/react.js?v=abc": js('import "./chunk-ABC.js";\nexport default {};'),
     "/node_modules/.vite/deps/chunk-ABC.js": js("export {};"),
-    [canaryPath()]: js("export const math = 1;"),
     "/src/reexported.ts": js("export const x = 1;"),
+    ...Object.fromEntries(
+      CANARIES.map((relative, index) => [canaryPath(index, at), relative])
+        .filter(([, relative]) => existsSync(path.join(at, ...relative.split("/"))))
+        .map(([url]) => [url, js("export const math = 1;")]),
+    ),
   };
 }
 
@@ -124,7 +142,8 @@ describe("T2: smoke-dev.mjs", () => {
   test("a clean graph passes, fetching every import form and the /@fs canary under --root", async () => {
     const { ok, output, hits } = await run(cleanGraph());
     assert.equal(ok, true, output);
-    assert.match(output, /^smoke-dev: ok, 9 modules/m);
+    assert.match(output, new RegExp(`^smoke-dev: ok, ${8 + CANARIES.length} modules`, "m"));
+    assert.ok(!output.includes("SKIP"), output);
     assert.deepEqual(
       [...hits].sort(),
       Object.keys(cleanGraph()).sort(),
@@ -155,6 +174,59 @@ describe("T2: smoke-dev.mjs", () => {
     );
     assert.ok(failure.length <= `FAIL ${base}${canaryPath()} 500 `.length + 200);
     assert.ok(!output.includes(SENTINEL));
+  });
+
+  test("a canary that is not in --root (an older commit) is skipped, and the crawl passes", async () => {
+    const older = rootWith([1]);
+    try {
+      const { ok, output, hits, base } = await run(cleanGraph(older), [], { root: older });
+      assert.equal(ok, true, output);
+      assert.ok(
+        output.includes(`SKIP ${base}${canaryPath(0, older)} canary skipped: not in this commit`),
+        output,
+      );
+      assert.ok(!/^FAIL /m.test(output), output);
+      assert.ok(hits.includes(canaryPath(1, older)), "the canary that is there is still fetched");
+      assert.ok(!hits.includes(canaryPath(0, older)));
+    } finally {
+      rmSync(older, { recursive: true, force: true });
+    }
+  });
+
+  test("a --root with none of the canaries fails", async () => {
+    const empty = rootWith([]);
+    try {
+      const { ok, output } = await run(cleanGraph(empty), [], { root: empty });
+      assert.equal(ok, false, output);
+      assert.match(output, /^FAIL .*none of the \d+ canary files is in --root/m);
+      assert.match(output, /^smoke-dev: FAILED, 1 failing URLs/m);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  test("with a canary skipped, a broken workspace subpath import still fails", async () => {
+    const older = rootWith([1]);
+    try {
+      const graph = cleanGraph(older);
+      graph["/src/main.tsx"] = js('import "/src/chat.tsx";');
+      graph["/src/chat.tsx"] = {
+        status: 500,
+        type: "text/html",
+        body: 'Failed to resolve import "@rakazo/logging-missing/best-effort" from "src/chat.tsx". Does the file exist?',
+      };
+      const { ok, output, base } = await run(graph, [], { root: older });
+      assert.equal(ok, false, output);
+      assert.match(output, /^SKIP .* canary skipped: not in this commit$/m);
+      assert.ok(
+        output.includes(
+          `FAIL ${base}/src/chat.tsx 500 Failed to resolve import "@rakazo/logging-missing/best-effort"`,
+        ),
+        output,
+      );
+    } finally {
+      rmSync(older, { recursive: true, force: true });
+    }
   });
 
   test("a 200 module whose body carries a Vite error marker fails", async () => {
@@ -328,7 +400,12 @@ const DEFAULT_ENV = [
 ];
 
 /** A VM in a temp directory: checkout, bare remote, home, fake /proc, shim state, web fixture. */
-async function makeWorld({ env = DEFAULT_ENV, otherWorker = false, worker = true } = {}) {
+async function makeWorld({
+  env = DEFAULT_ENV,
+  otherWorker = false,
+  worker = true,
+  files: oldFiles = {},
+} = {}) {
   const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "self-host-t1-")));
   const w = {
     base,
@@ -381,8 +458,14 @@ async function makeWorld({ env = DEFAULT_ENV, otherWorker = false, worker = true
     "infra/sandboxes/supervisor/.keep": "",
     "infra/compose/docker-compose.yml": "services: {}\n",
     "packages/chat-ui/src/markdown-math.web.tsx": "export {};\n",
+    "packages/chat-ui/src/markdown.web.tsx": "export {};\n",
     ...migration("20260101000000_init"),
   };
+  // `files` changes the old commit: a string replaces a file, null leaves it out.
+  for (const [file, content] of Object.entries(oldFiles)) {
+    if (content === null) delete files[file];
+    else files[file] = content;
+  }
   for (const name of ENTRY_FILES)
     files[`scripts/self-host/${name}`] = readFileSync(path.join(HERE, name), "utf8");
   w.commit = (changes, message = "change") => {
@@ -487,6 +570,7 @@ async function makeWorld({ env = DEFAULT_ENV, otherWorker = false, worker = true
 
   // The web dev server: broken while the start count is at most the web-broken knob.
   const canary = `/@fs${w.root}/packages/chat-ui/src/markdown-math.web.tsx`;
+  const otherCanary = `/@fs${w.root}/packages/chat-ui/src/markdown.web.tsx`;
   w.server = createServer((req, res) => {
     const broken = Number(readOr(path.join(w.shim, "knobs/web-broken")) || 0) >= w.starts();
     const routes = {
@@ -495,6 +579,7 @@ async function makeWorld({ env = DEFAULT_ENV, otherWorker = false, worker = true
       [canary]: broken
         ? [500, 'Failed to resolve import "@rakazo/logging/best-effort"']
         : [200, "export {};"],
+      [otherCanary]: [200, "export {};"],
     };
     const [status, body] = routes[req.url] ?? [404, ""];
     res.writeHead(status, { "content-type": "text/javascript" }).end(body);
@@ -1328,6 +1413,40 @@ describe("T1: code-only rollback", { concurrency: 4 }, () => {
       assert.ok(!readdirSync(w.state).some((f) => f.startsWith("run-")), "the copy is removed");
     }),
   );
+});
+
+describe("T1: rollback to a commit without a canary", { concurrency: 4 }, () => {
+  const MATH = "packages/chat-ui/src/markdown-math.web.tsx";
+  const MARKDOWN = "packages/chat-ui/src/markdown.web.tsx";
+
+  // T5 rehearsal, 4 Dec 2026: the newer script copy's canary is not in the older tree.
+  test("a canary only newer code has is skipped, and the rollback succeeds", () =>
+    withWorld({ files: { [MATH]: null } }, async (w) => {
+      const fresh = w.push({ [MATH]: "export {};\n" });
+      const up = await w.update();
+      assert.equal(up.code, 0, up.all);
+      assert.ok(!up.all.includes("SKIP "), "both canaries are in the new tree");
+      const back = await w.rollback();
+      assert.equal(back.code, 0, back.all);
+      assert.equal(w.head(), w.old);
+      assert.ok(!existsSync(path.join(w.root, MATH)));
+      assert.match(
+        back.all,
+        /^SKIP \S+markdown-math\.web\.tsx canary skipped: not in this commit$/m,
+      );
+      assert.ok(!/canary file|none of the/.test(back.all), back.all);
+      assert.equal(w.stateKey("rolled-back", "from"), fresh);
+    }));
+
+  test("a rollback to a tree with none of the canaries still fails the module graph (exit 7)", () =>
+    withWorld({ files: { [MATH]: null, [MARKDOWN]: null } }, async (w) => {
+      w.push({ [MATH]: "export {};\n", [MARKDOWN]: "export {};\n" });
+      assert.equal((await w.update()).code, 0);
+      const back = await w.rollback();
+      assert.equal(back.code, 7, back.all);
+      assert.match(back.all, /none of the 2 canary files is in --root/);
+      assert.equal(w.head(), w.old);
+    }));
 });
 
 describe("T1: rollback with --restore-db", { concurrency: 4 }, () => {
