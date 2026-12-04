@@ -1,7 +1,28 @@
 # Plan: a bots rail on phone widths (fork only)
 
-Status: revision 1, proposed, for review as a plan. This document changes no code. Nat asked for this
+Status: revision 2, proposed, for review as a plan. This document changes no code. Nat asked for this
 on 4 Dec 2026. The change is for the fork `Nat-D/rakazo` only. Nothing is offered upstream.
+
+## What changed in revision 2
+
+Nat added two requirements on 4 Dec 2026 (16:32 and 16:33):
+
+1. Each bot's name shows below its avatar in the phone rail, not only the icon.
+2. The rail stays narrow. The name is small, on one line or a short clamp, and never widens the
+   rail. The avatar plus a small margin sets the rail's width, not the name.
+
+The new section "Names under the icons" covers both. It gives:
+
+- the label's type token and line height;
+- the truncation rule, with the 2-line clamp considered (D5);
+- how the full name is still reachable;
+- the rail and chat widths;
+- short, long and Thai names;
+- where the badges sit;
+- whether the 768 px and wider mini rail also gets names (D4).
+
+The Space cost section, the Steps, the Tests, the Risks and the Decisions are updated to match.
+Nothing else changed.
 
 ## Problem
 
@@ -92,9 +113,93 @@ the drawer shrinks it back to the rail.
    mini header with window controls has only been laid out for the desktop rail. This keeps the
    change to the browser and PWA, which is what Nat uses on the phone.
 
+### Names under the icons
+
+The phone rail shows each bot's or group's name under its avatar. There is already a pattern for
+this: the `tiles` roster density (`sidebar-roster.tsx`) renders a name under a 56 px avatar with
+`w-full truncate text-center`. The phone rail reuses that pattern at a smaller size, inside the
+existing mini tile.
+
+- **Type.** The label uses the web app's smallest existing token, `text-caption`. That is 11 px with
+  a 16 px line height (`DESIGN.md`, `packages/ui-web/src/styles.css`). It uses `font-medium`, and
+  `font-semibold` when the chat is unread, the same weights as the tiles label. Its colour is
+  `text-foreground`. The tablet rule in `apps/web/src/styles.css`
+  (`pointer: coarse`, 700–1200 px wide, at least 500 px tall) raises `text-caption` to 12/16. That
+  rule matches the Fold's inner screen if it is 700 px or wider (Fold 6 and 7), so the label is
+  12/16 there and 11/16 on the cover. No new token is added.
+- **Tile layout (phone rail only).** The mini tile changes:
+  - before: `mx-auto size-12 justify-center`, a 48 × 48 square;
+  - after: `w-full flex-col items-center gap-0.5 rounded-xl px-0.5 py-1`.
+  - The avatar stays 40 px. The label sits below it.
+  - The tile is 4 + 40 + 2 + 16 + 4 = **66 px tall** (48 today).
+  - The selected and hover background covers the avatar and the name together.
+- **Width is fixed by the column, never by the name.** The rail stays at **72 px**
+  (`BOTS_SIDEBAR_MINI_WIDTH`), unchanged:
+  - The roster's scroll area pads 10 px on each side (`px-2.5`), which leaves a 52 px tile.
+  - With the tile's 2 px side padding, the label box is **48 px**, about the avatar's width plus a
+    4 px margin.
+  - The label is `w-full min-w-0`, so it can only shrink inside the tile. The aside's width comes
+    from the class (`w-18`), not from its content.
+  - 48 px holds about 7–8 Latin characters at 11 px, for example "Research" or "Pins Lead".
+- **Truncation: one line with an ellipsis (D5, recommended).**
+  - The label is `whitespace-nowrap text-ellipsis overflow-x-clip`, not Tailwind's `truncate`.
+    `truncate` sets `overflow: hidden` on both axes, which can cut off Thai marks above and below
+    the line inside a 16 px line box. `overflow-x: clip` hides only the horizontal overflow, and
+    `text-overflow: ellipsis` still applies with it.
+  - A 2-line clamp (`line-clamp-2`) was considered. It shows about 15 characters instead of 7, but:
+    - It adds 16 px to every tile, so about 8 bots fit on an 882 px tall cover screen instead of 10.
+    - It needs `overflow: hidden`, with the same clipping problem for Thai marks.
+    - Thai has no spaces, so the break falls wherever the dictionary puts it, often leaving a
+      fragment on the second line.
+  - One line keeps every tile the same height.
+- **Very short names** ("A", "Ops") are centred under the avatar. **Very long names** end in "…"
+  within the 48 px box. The rail and the tile keep their widths.
+- **Empty names.** The label line is always rendered with `min-h-4`, so a group whose name is empty
+  keeps the same tile height. Groups use the same `item.chat.name` the drawer already shows.
+- **Non-Latin names.**
+  - The label has `dir="auto"`, as the roster's other names do, so Hebrew or Arabic names read the
+    right way.
+  - Thai names ("ผู้ช่วยวิจัย") keep their marks above and below because only the horizontal axis is
+    clipped. Android falls back to Noto Sans Thai at the same 11 px, and the 16 px line height
+    leaves room for one level of marks. An e2e case takes a screenshot of this.
+  - CJK names show about 4 characters.
+  - Emoji count as one character each.
+- **The full name is still reachable.**
+  - The tile already has `aria-label={item.chat.name}` in mini mode. That stays the full name, so
+    screen readers read the full name, unread state and status as they do now.
+  - The visible label is `aria-hidden`, so it is not read twice.
+  - The tile gets `title={item.chat.name}` for mouse users.
+  - The existing mini hover tooltip (`TooltipContent`, full name and status) stays for a mouse or
+    stylus.
+  - On touch:
+    - Tapping opens the chat, and the chat header chip shows the full name.
+    - The drawer (hamburger or swipe) lists full names.
+    - Long-press keeps opening the chat's context menu, as it does today. It does not show a
+      tooltip, because a second long-press action would fight the menu.
+- **Badges do not collide with the label.**
+  - The unread dot (`-end-0.5 top-0`) and the error dot (`-end-0.5 bottom-0`) are positioned inside
+    the avatar's own `relative` wrapper. They stay on the avatar's corners, above the label's
+    2 px gap.
+  - The waiting and working marks are drawn by `BotAvatar` itself.
+  - The label sits outside that wrapper, so neither dot can overlap it. The e2e checks that the
+    boxes do not intersect.
+- **Width and chat on the Fold.** The labels do not change the rail width, so the table below
+  holds:
+  - **cover screen:** 272 px of chat at 344 wide, 340 at 412;
+  - **unfolded screen:** about 618 px at 690 wide, 678 at 750.
+  - The cost of the names is height, not width: fewer tiles per screen, and the rail scrolls.
+- **The 768 px and wider mini rail (D4).**
+  - Recommended: it stays icon-only, as today. On desktop, the hover tooltip already shows the
+    name. Upstream's `sidebar-mini-resize.spec.ts` and its screenshots stay valid. It also keeps the
+    roster change to one condition.
+  - The cost: on the unfolded Fold in landscape (desktop layout), the names disappear when Nat
+    rotates the phone.
+  - D4(b) labels both rails with the same markup.
+
 ### Space cost
 
-The rail is 72 px, reused as is. The chat column is the viewport minus 72:
+The rail is 72 px, reused as is. The names fit inside it (see above). The chat column is the
+viewport minus 72:
 
 | Screen (approx. CSS px)   | Chat today | Chat with rail | Share of the width |
 | ------------------------- | ---------- | -------------- | ------------------ |
@@ -153,7 +258,7 @@ What changes in the chat column:
    `window.innerWidth` and `innerHeight`, for example from `javascript:alert(innerWidth+'x'+innerHeight)`
    in the address bar or remote DevTools. Record both values in this plan. They fix the e2e
    viewports and D2.
-1. **`apps/web/src/pages/shell/sidebar/phone-rail.ts` (new, fork only).**
+1. **`apps/web/src/pages/shell/sidebar/phone-rail.tsx` (new, fork only).**
    - `PHONE_RAIL_MIN_WIDTH`.
    - `usePhoneRailAllowed()`: a `(min-width: …px)` media query through `useEventListener`, and false
      under `desktopBridge()`.
@@ -175,6 +280,17 @@ What changes in the chat column:
 4. **`sidebar-header.tsx`.** Show the toggle on phones when the rail is allowed: `hidden
    md:inline-flex` becomes conditional. On a phone its click sets the preference and opens or closes
    the drawer as described in Approach step 1. The desktop branch is unchanged.
+4b. **Names in the rail.**
+   - **`phone-rail.tsx`.** It also holds a small `RailLabel` component:
+     `aria-hidden`, `dir="auto"`, `data-rail-label`, and
+     `min-h-4 w-full min-w-0 whitespace-nowrap text-ellipsis overflow-x-clip text-center
+     text-caption`, with the weight following unread.
+   - **`sidebar-roster.tsx`.** It takes a `railLabels` boolean: true for the phone rail, and also
+     for the desktop rail if D4(b) is chosen. When `mini && railLabels`:
+     - the trigger uses the tile classes from "Names under the icons" and gets `title`;
+     - `<RailLabel>` renders after the avatar wrapper.
+   - About 8 changed lines in the roster. The avatar wrapper, its dots and the tooltip are
+     unchanged.
 5. **`Shell.tsx`.** Call `usePhoneRailAllowed()` and pass it to `useSidebarView`, `ShellSidebar` and
    `SidebarHeader`, a few lines. `use-shell-shortcut-actions.ts` is unchanged: on a phone,
    toggle-sidebar and search keep opening the drawer.
@@ -184,12 +300,12 @@ What changes in the chat column:
    not this fork. Nat updates the checkout and restarts `rakazo.service`, then does the manual check
    below.
 
-Expected diff: one new module and its test, one new e2e spec, and about 40 changed lines across
-four existing files. Nothing changes in `packages/`, `apps/mobile` or any existing spec.
+Expected diff: one new module and its test, one new e2e spec, and about 50 changed lines across
+five existing files (`sidebar-roster.tsx` added for the names). Nothing changes in `packages/`, `apps/mobile` or any existing spec.
 
 ## Tests
 
-**Unit, `phone-rail.test.ts` (new):** `sidebarMini` returns:
+**Unit, `phone-rail.test.tsx` (new):** `sidebarMini` returns:
 
 - desktop collapsed: true;
 - phone, rail allowed, collapsed, drawer closed: true. This is the case that is false today.
@@ -226,6 +342,39 @@ Checks:
 8. Narrow content: the gallery fixture `secrets` scenario at 272×882 (the chat width on a 344
    screen) has `scrollLeft` 0 and both cards visible.
 
+Name cases, in the same spec. Seed bots named:
+
+- "Research" (unread);
+- "A";
+- "Quarterly research assistant for the northern region accounts" (62 characters);
+- "ผู้ช่วยวิจัยภาษาไทย" (Thai).
+
+All of them fail on the current code, where no rail renders below 768 px.
+
+9. **Label under each avatar.** Every rail tile has exactly one visible `[data-rail-label]` whose
+   text is the chat's name. The label box's top is at or below the bottom of the tile's avatar
+   (`boundingBox`), and it is horizontally inside the tile.
+10. **Long name truncates without widening the rail.**
+    - `bots-sidebar` has computed `width` `72px` (`toHaveCSS`), the same value as before the
+      long-named bot was added.
+    - The long label's `scrollWidth > clientWidth`.
+    - The label has `text-overflow: ellipsis` and `white-space: nowrap`, and its box is no wider
+      than the tile.
+    - The long name's tile is the same height as "A"'s tile.
+11. **Full name in the accessible name.** The long name's tile `toHaveAccessibleName` is the full
+    62-character name, its `title` is the full name, and the unread tile's accessible description
+    still contains "unread".
+12. **Badges clear the label.** On the unread tile, the `[data-roster-unread-dot]` box does not
+    intersect the `[data-rail-label]` box.
+13. **Thai.** The Thai label has computed `overflow-y: visible` and the rail is still 72 px. Take a
+    screenshot (`phone-rail-thai-label`) so a reviewer can see the marks above and below are intact.
+14. **Wide screen per D4.** At 1400×900 with the sidebar collapsed:
+    - under D4(a), `[data-rail-label]` has count 0, so the desktop rail is icon-only and unchanged;
+    - under D4(b), check 9 is repeated there instead.
+
+`phone-rail.test.tsx` also renders `RailLabel` once to check its classes and attributes:
+`aria-hidden`, `dir="auto"`, and the one-line truncation classes, not `line-clamp` or `truncate`.
+
 The existing specs (`mobile-sidebar-swipe`, `sidebar-mini-resize`, `chat-header`,
 `transcript-no-sideways-scroll`) must pass unchanged. The default is drawer-only, so they show the
 upstream layout. The web e2e runs in CI and the test lane, not in the hub session. In the
@@ -235,7 +384,9 @@ implementation PR's final message, list the specs to run there:
 **Manual, on the phone, after Nat deploys:**
 
 - **Cover screen.** Open the drawer, tap "Minimize bots", and check that the rail shows avatars, the
-  unread dot and the waiting animation (start a bot that asks a question). Tap a bot to open it.
+  unread dot and the waiting animation (start a bot that asks a question). Check that each name is
+  readable under its avatar, that long names end in "…", and that the rail is no wider than the
+  avatars plus a small margin. Tap a bot to open it.
   Type a long message and check that the composer fits. Long-press a bot for its menu. Swipe from
   the edge. Use the hamburger, then search.
 - **Unfold.** The rail is still there, at the inner width.
@@ -248,11 +399,14 @@ implementation PR's final message, list the specs to run there:
 
 | Risk                                                                    | Containment                                                                                                                                                                                                                      |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Merge conflicts with upstream in the four touched files                 | The logic is in a new fork-only module. Each existing file changes in a few lines, at a call site or a class string. No `packages/` change and no existing spec edited.                                                          |
+| Merge conflicts with upstream in the five touched files                 | The logic is in a new fork-only module. Each existing file changes in a few lines, at a call site or a class string. No `packages/` change and no existing spec edited.                                                          |
 | Composer or header too cramped at 272 px                                | The e2e asserts sideways scroll and send visibility at 344. D2 raises the minimum, and D3 is the narrower rail, if needed.                                                                                                      |
 | The edge swipe is swallowed by the rail's vertical scroll on a real device | `touch-pan-y` on the rail. The hamburger and "Show bots" remain. Checked by hand on the Fold, because Playwright's synthetic touch does not scroll.                                                                            |
 | `inert` and `aria-hidden` no longer hide the closed sidebar in rail mode | Only when the rail is on screen, which is the point. The drawer-only path keeps today's attributes, and e2e check 6 asserts that.                                                                                               |
 | Upstream later ships its own phone rail                                 | Drop this fork change in that merge. The preference key is upstream's own, so there is nothing to migrate.                                                                                                                      |
+| 11 px names are hard to read at arm's length                            | The token is the smallest size in the app's type scale. If it is too small on the cover screen, use `text-label` (12/16) instead, which costs about one character per name. The width stays 72 px. Decide this in the manual check, not in code review.            |
+| Thai or other tall scripts clipped in the label                         | `overflow-x-clip` instead of `truncate`, so nothing is clipped vertically. Check 13 takes a screenshot of it.                                                                                                                 |
+| Labels make the rail list longer                                        | The tiles are 66 px instead of 48, so about 10 instead of 14 fit on the cover screen. The rail scrolls, as the desktop rail does. D5(a) keeps every tile one line high.                                                       |
 | Electron narrow windows                                                 | Excluded by `desktopBridge()`. Unchanged.                                                                                                                                                                                        |
 | PWA and safe areas                                                      | The rail lives inside `#root`, which already pads with `env(safe-area-inset-*)`. `lockStandaloneZoom` is unrelated. Checked by hand in standalone mode.                                                                         |
 
@@ -281,4 +435,16 @@ implementation PR's final message, list the specs to run there:
 - **D3. Rail width.**
   - (a) **Recommended:** the existing 72 px, reused unchanged.
   - (b) 60 px on phones only. This saves 12 px but needs phone-only sizes in the shared mini roster,
-    header and footer, which means more diff and more conflict risk.
+    header and footer, which means more diff and more conflict risk. It also shrinks the name label
+    to about 36 px, about 5 characters.
+- **D4. Names on the 768 px and wider mini rail too.**
+  - (a) **Recommended:** phone rail only. The desktop rail stays icon-only with its hover tooltip,
+    and upstream's mini-rail spec and screenshots are untouched. On the Fold, the names disappear in
+    landscape.
+  - (b) Both rails. The look is the same everywhere, including the Fold in landscape. The desktop
+    tiles also grow to 66 px, and the fork's desktop screenshots change.
+- **D5. Name truncation.**
+  - (a) **Recommended:** one line with an ellipsis. It shows about 7–8 Latin characters, every tile
+    is the same height, and Thai marks are safe.
+  - (b) A 2-line clamp. It shows about 15 characters, but tiles are 82 px tall, about 8 bots fit
+    per cover screen, and Thai text may be clipped or broken at odd points.
