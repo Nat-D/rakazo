@@ -71,7 +71,10 @@ export function phoneRailAsideClass(open: boolean, closing: boolean): string {
   return `absolute inset-y-0 start-0 ${open || closing ? "z-40" : "z-10"} flex ${open ? "w-[calc(100%-48px)]" : "w-18 touch-pan-y"} max-w-[316px] shrink-0 flex-col overflow-hidden border-e border-sidebar-border bg-sidebar transition-[width,transform] duration-200 ease-out motion-reduce:transition-none`;
 }
 
-/** A chat's name under its avatar in the phone rail. The tile's accessible name already says it. */
+/**
+ * A chat's name under its avatar in every mini rail, phone or desktop. The tile's accessible name
+ * already says it.
+ */
 export function RailLabel({ name, unread }: { name: string; unread: boolean }) {
   return (
     <span

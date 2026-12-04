@@ -68,7 +68,7 @@ export function SidebarRoster({
   reorderRosterBot,
   activeSnapshot,
   mini = false,
-  railLabels = false,
+  phoneRail = false,
 }: {
   sidebarGroups: ReturnType<
     typeof sidebarGroupsForSpaces<Space["bots"][number], Space["groups"][number]>
@@ -98,8 +98,11 @@ export function SidebarRoster({
   reorderRosterBot: (sourceId: string, targetId: string, groupBotIds: string[]) => void;
   activeSnapshot: ThreadSnapshot | null;
   mini?: boolean;
-  /** Fork only: names under the avatars in the phone rail. */
-  railLabels?: boolean;
+  /**
+   * Fork only: the phone rail. Every mini rail names its avatars (D4(b)); only the phone rail adds a
+   * native `title`, since the desktop rail's hover tooltip already shows the full name.
+   */
+  phoneRail?: boolean;
 }) {
   useRedrawAtMidnight();
   const { t } = useLingui();
@@ -305,7 +308,8 @@ export function SidebarRoster({
                     : item.kind === "group"
                       ? item.chat.members
                       : [];
-                const labelled = mini && railLabels;
+                // Fork only: every mini rail, phone or desktop, names its avatars (D4(b)).
+                const labelled = mini;
                 const avatarSize = tiles ? 56 : mini ? 40 : compact ? 28 : 38;
                 const avatar =
                   item.kind === "bot" ? (
@@ -328,7 +332,7 @@ export function SidebarRoster({
                     data-roster-error={rowError && (compact || mini || tiles) ? "true" : undefined}
                     aria-current={selected ? "page" : undefined}
                     aria-label={mini ? item.chat.name : undefined}
-                    title={labelled ? item.chat.name : undefined}
+                    title={labelled && phoneRail ? item.chat.name : undefined}
                     aria-describedby={
                       mini || tiles
                         ? [
@@ -396,11 +400,9 @@ export function SidebarRoster({
                         ? "w-full min-w-0 flex-col gap-1.5 rounded-xl px-1 py-2"
                         : labelled
                           ? "w-full min-w-0 flex-col gap-0.5 rounded-xl px-0.5 py-1"
-                          : mini
-                            ? "mx-auto size-12 justify-center rounded-xl"
-                            : compact
-                              ? "w-full min-h-11 gap-2 rounded-xl px-2.5 py-1.5"
-                              : "w-full gap-3 rounded-xl px-2.5 py-[10px]"
+                          : compact
+                            ? "w-full min-h-11 gap-2 rounded-xl px-2.5 py-1.5"
+                            : "w-full gap-3 rounded-xl px-2.5 py-[10px]"
                     } text-start ${
                       selected || rosterDropKey === rowDropKey
                         ? "bg-sidebar-accent"

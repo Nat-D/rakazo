@@ -1,7 +1,8 @@
 # Plan: a bots rail on phone widths (fork only)
 
-Status: revision 3, proposed, for review as a plan. This document changes no code. Nat asked for this
-on 4 Dec 2026. The change is for the fork `Nat-D/rakazo` only. Nothing is offered upstream.
+Status: revision 3, implemented in PR #14 with D1–D6 all (a). On 5 Dec 2026 Nat changed D4 to (b):
+the 768 px and wider mini rail names its avatars too (see [D4](#decisions-for-nat)). Nat asked for
+this on 4 Dec 2026. The change is for the fork `Nat-D/rakazo` only. Nothing is offered upstream.
 
 ## What changed in revision 3
 
@@ -215,9 +216,12 @@ existing mini tile.
   - **cover screen:** 272 px of chat at 344 wide, 340 at 412;
   - **unfolded screen:** about 618 px at 690 wide, 678 at 750.
   - The cost of the names is height, not width: fewer tiles per screen, and the rail scrolls.
-- **The 768 px and wider mini rail (D4).**
-  - Recommended: it stays icon-only, as today. On desktop, the hover tooltip already shows the
-    name. Upstream's `sidebar-mini-resize.spec.ts` and its screenshots stay valid. It also keeps the
+- **The 768 px and wider mini rail (D4). Nat chose D4(b) on 5 Dec 2026:** it uses the same
+  `RailLabel` and tile as the phone rail, on desktop browsers, Electron and the unfolded phone in
+  landscape. It keeps its hover tooltip, so its tiles get no native `title` (that would show the
+  name twice). The rest of this bullet is the original D4(a) reasoning, kept for the record.
+  - Recommended at revision 3: it stays icon-only, as today. On desktop, the hover tooltip already
+    shows the name. Upstream's `sidebar-mini-resize.spec.ts` and its screenshots stay valid. It also keeps the
     roster change to one condition.
   - The cost: on the unfolded Fold in landscape (desktop layout), the names disappear when Nat
     rotates the phone.
@@ -414,9 +418,10 @@ was still animating down from 316 px.
      `aria-hidden`, `dir="auto"`, `data-rail-label`, and
      `min-h-4 w-full min-w-0 whitespace-nowrap text-ellipsis overflow-x-clip text-center
      text-caption`, with the weight following unread.
-   - **`sidebar-roster.tsx`.** It takes a `railLabels` boolean: true for the phone rail, and also
-     for the desktop rail if D4(b) is chosen. When `mini && railLabels`:
-     - the trigger uses the tile classes from "Names under the icons" and gets `title`;
+   - **`sidebar-roster.tsx`.** Under D4(b) every mini tile is labelled. A `phoneRail` boolean
+     (true for the phone rail) only adds the `title`. When `mini`:
+     - the trigger uses the tile classes from "Names under the icons", and gets `title` in the
+       phone rail;
      - `<RailLabel>` renders after the avatar wrapper.
    - About 8 changed lines in the roster. The avatar wrapper, its dots and the tooltip are
      unchanged.
@@ -527,9 +532,12 @@ All of them fail on the current code, where no rail renders below 768 px.
     intersect the `[data-rail-label]` box.
 13. **Thai.** The Thai label has computed `overflow-y: visible` and the rail is still 72 px. Take a
     screenshot (`phone-rail-thai-label`) so a reviewer can see the marks above and below are intact.
-14. **Wide screen per D4.** At 1400×900 with the sidebar collapsed:
-    - under D4(a), `[data-rail-label]` has count 0, so the desktop rail is icon-only and unchanged;
-    - under D4(b), check 9 is repeated there instead.
+14. **Wide screen per D4 (b, chosen 5 Dec 2026).** At 1400×900 (mouse) and 829×690 (touch, the
+    unfolded phone in landscape) with the sidebar collapsed, checks 9–12 and 13's `overflow-y` are
+    repeated, the header and footer actions still open, a 1400 px mouse hover still shows the
+    tooltip beside the tile, and the tiles carry no `title`. A 15-bot roster at 1400×700 scrolls
+    between the header and footer, and dragging a tile onto another still reorders.
+    `sidebar-mini-resize.spec.ts` also checks the label in its existing mini rail steps.
 
 Layering cases (D6), at 390×844 and 412×915 in rail mode. Both fail on the current layering, where
 the aside is `z-40` and not inert:
@@ -635,12 +643,14 @@ implementation PR's final message, list the specs to run there:
   - (b) 60 px on phones only. This saves 12 px but needs phone-only sizes in the shared mini roster,
     header and footer, which means more diff and more conflict risk. It also shrinks the name label
     to about 35 px (after the 1 px border), about 5 characters.
-- **D4. Names on the 768 px and wider mini rail too.**
-  - (a) **Recommended:** phone rail only. The desktop rail stays icon-only with its hover tooltip,
-    and upstream's mini-rail spec and screenshots are untouched. On the Fold, the names disappear in
-    landscape.
-  - (b) Both rails. The look is the same everywhere, including the Fold in landscape. The desktop
-    tiles also grow to 66 px, and the fork's desktop screenshots change.
+- **D4. Names on the 768 px and wider mini rail too. Chosen: (b), by Nat on 5 Dec 2026**
+  (replacing his earlier choice of (a)).
+  - (a) Recommended at revision 3: phone rail only. The desktop rail stays icon-only with its hover
+    tooltip, and upstream's mini-rail spec and screenshots are untouched. On the Fold, the names
+    disappear in landscape.
+  - (b) **Chosen.** Both rails. The look is the same everywhere, including the Fold in landscape.
+    The desktop tiles also grow to 66 px, and the fork's desktop screenshots change. The desktop
+    tiles keep the hover tooltip and get no native `title`.
 - **D5. Name truncation.**
   - (a) **Recommended:** one line with an ellipsis. It shows about 7 Latin characters, every tile
     is the same height, and Thai marks are safe.
