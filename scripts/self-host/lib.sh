@@ -196,14 +196,16 @@ pg_ensure_up() {
   [[ $(pg_container_id) == "$id" ]] && pg_running "$id"
 }
 
-# Runs an sh script inside the Postgres container with the database name as $1. Credentials come
-# from the container's own environment (POSTGRES_USER), never from the host.
+# Runs an sh script inside the Postgres container with the database name as $1 (further arguments
+# as $2...). Credentials come from the container's own environment (POSTGRES_USER), never from the
+# host.
 pg_sh() {
   local script=$1
+  shift
   if [[ $CFG_db_backend == compose ]]; then
-    compose exec -T postgres sh -c "$script" sh "$DBNAME"
+    compose exec -T postgres sh -c "$script" sh "$DBNAME" "$@"
   else
-    docker exec -i rakazo-dev-postgres sh -c "$script" sh "$DBNAME"
+    docker exec -i rakazo-dev-postgres sh -c "$script" sh "$DBNAME" "$@"
   fi
 }
 PSQL='exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1" -f -'
@@ -433,17 +435,32 @@ check_bootstrap_dump() {
 META_SQL_COMMON=(
   "SELECT 'extension ' || extname || ' ' || extversion FROM pg_extension ORDER BY 1;"
   "SELECT 'schema ' || nspname || ' ' || pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY 1;"
-  "SELECT 'owner ' || c.relkind || ' ' || n.nspname || '.' || c.relname || ' ' || pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','S','v','m') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' ORDER BY 1;"
+  "SELECT 'owner ' || c.relkind::text || ' ' || n.nspname || '.' || c.relname || ' ' || pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','S','v','m') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' ORDER BY 1;"
   "SELECT 'grant ' || table_schema || '.' || table_name || ' ' || privilege_type FROM information_schema.role_table_grants WHERE grantee = 'rakazo_app' ORDER BY 1;"
+  "SELECT 'seqgrant ' || n.nspname || '.' || c.relname || ' ' || a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a WHERE c.relkind = 'S' AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'rakazo_app') ORDER BY 1;"
+  "SELECT 'defacl ' || pg_get_userbyid(d.defaclrole) || ' ' || coalesce(n.nspname, '-') || ' ' || d.defaclobjtype::text || ' ' || a.privilege_type FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'rakazo_app') ORDER BY 1;"
+  # A restore without --create carries neither; rollback-vm.sh --restore-db re-applies them.
+  "SELECT 'dbsetting ' || encode(convert_to(s, 'UTF8'), 'hex') FROM pg_db_role_setting r, unnest(r.setconfig) s WHERE r.setrole = 0 AND r.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database()) ORDER BY 1;"
+  "SELECT 'dbcomment ' || encode(convert_to(d, 'UTF8'), 'hex') FROM shobj_description((SELECT oid FROM pg_database WHERE datname = current_database()), 'pg_database') d WHERE d IS NOT NULL;"
 )
 
-# Section 4.2. Sets BACKUP_PATH. Exit 4 on any failure, partial files removed.
-backup_db() {
+# The .meta snapshot query: <with the _prisma_migrations count> <with _deferred_migrations names>.
+# rollback-vm.sh --restore-db runs the same query on the restored database and compares.
+meta_sql() {
+  printf '%s\n' "BEGIN; SET TRANSACTION READ ONLY;"
+  if (($1)); then printf '%s\n' "SELECT 'prisma_migrations ' || count(*) FROM \"_prisma_migrations\";"; fi
+  if (($2)); then printf '%s\n' "SELECT 'deferred ' || name FROM \"_deferred_migrations\" ORDER BY 1;"; fi
+  printf '%s\n' "${META_SQL_COMMON[@]}" "COMMIT;"
+}
+
+# Section 4.2. Sets BACKUP_PATH. Exit 4 on any failure, partial files removed. Only the default
+# rakazo-<stamp>-<OLD>.dump names are pruned; rollback-vm.sh passes its own name and label.
+backup_db() { # [name] [summary label]
   step "backup"
   umask 077
   mkdir -p "$BACKUPS"
   chmod 0700 "$BACKUPS"
-  local name="rakazo-$RUN_STAMP-$(g rev-parse --short=9 "$OLD")"
+  local name=${1:-rakazo-$RUN_STAMP-$(g rev-parse --short=9 "$OLD")} label=${2:-backup}
   [[ -e $BACKUPS/$name.dump ]] && name="$name-$$"
   local partial="$BACKUPS/.$name.dump.partial" meta_partial="$BACKUPS/.$name.meta.partial"
   # shellcheck disable=SC2016
@@ -455,11 +472,7 @@ backup_db() {
     rm -f "$partial"
     die 4 "the dump is empty or pg_restore --list cannot read it"
   fi
-  local sql=("BEGIN; SET TRANSACTION READ ONLY;")
-  ((DB_FRESH)) || sql+=("SELECT 'prisma_migrations ' || count(*) FROM \"_prisma_migrations\";")
-  ((${#DB_SEEN[@]})) && sql+=("SELECT 'deferred ' || name FROM \"_deferred_migrations\" ORDER BY 1;")
-  sql+=("${META_SQL_COMMON[@]}" "COMMIT;")
-  if ! printf '%s\n' "${sql[@]}" | psql_in >"$meta_partial" 2>>"$RUN_LOG"; then
+  if ! meta_sql $((!DB_FRESH)) $((${#DB_SEEN[@]} > 0)) | psql_in >"$meta_partial" 2>>"$RUN_LOG"; then
     rm -f "$partial" "$meta_partial"
     die 4 "could not record the catalog snapshot (.meta)"
   fi
@@ -471,8 +484,8 @@ backup_db() {
   size=$(du -k "$BACKUP_PATH" | cut -f1)
   # shellcheck disable=SC2016
   entries=$(pg_sh 'exec pg_restore --list' <"$BACKUP_PATH" 2>/dev/null | grep -cv '^;' || true)
-  sum "backup     $BACKUP_PATH  (${size} KiB, $entries TOC entries)"
-  prune_backups
+  sum "$(printf '%-10s' "$label") $BACKUP_PATH  (${size} KiB, $entries TOC entries)"
+  [[ -n ${1:-} ]] || prune_backups
 }
 
 prune_backups() {
@@ -772,13 +785,16 @@ journal_errors_for_exit8() {
 
 # Every exit runs this (section 3.1 "Any exit"). If the script stopped the unit and has not
 # started it, it starts it, unless node_modules may not match the tree (9) or the start would apply
-# a held deferred migration with no dump from this run (10).
+# a held deferred migration with no dump from this run (10), or the run set HOLD_DOWN. A script may
+# define before_finish to clean up first; it may set FINISH_CODE.
 finish() {
   local code=$1 down=0
   set +e
   [[ -n ${DBNAME_FILE:-} ]] && rm -f "$DBNAME_FILE"
-  if ((STOPPED && !STARTED && !WAS_ACTIVE)); then
-    # The unit was already down before this run, so nothing restarts it: still down, whatever code.
+  if declare -F before_finish >/dev/null; then before_finish; fi
+  [[ -n ${FINISH_CODE:-} ]] && code=$FINISH_CODE
+  if ((STOPPED && !STARTED && (!WAS_ACTIVE || HOLD_DOWN))); then
+    # The unit was down before this run or must stay down, so nothing restarts it, whatever code.
     down=1
     if [[ -f $STATE/deps-untrusted ]]; then
       code=9
@@ -812,7 +828,7 @@ finish() {
   local line
   for line in "${SUMMARY[@]}"; do say "$line"; done
   [[ -n ${RUN_LOG:-} ]] && say "log        $RUN_LOG"
-  if ((down || code == 6 || code == 8 || code == 9 || code == 10)); then
+  if ((down || code == 6 || code == 8 || code == 9 || code == 10 || code == 11)); then
     if ((code == 8)); then
       say "journal since the start (filtered):"
       journal_errors_for_exit8
@@ -838,7 +854,7 @@ interrupted() {
 }
 
 init_run_state() {
-  STOPPED=0 STARTED=0 WAS_ACTIVE=0 DUMP_TAKEN=0 STARTS=0
+  STOPPED=0 STARTED=0 WAS_ACTIVE=0 DUMP_TAKEN=0 STARTS=0 HOLD_DOWN=0
   TRAP_DUE=()
   DB_SEEN=() DB_APPLIED=()
   SERVE_BEFORE=""

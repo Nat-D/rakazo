@@ -264,7 +264,7 @@ main() {
   fi
   sum "restarts   $STARTS (migration runs this update: $STARTS)"
   sum "rollback   scripts/self-host/rollback-vm.sh (code only; forgets \"held back\" above so the next update holds it again; refused once it has been applied)"
-  sum "           database restore: see README (ask Nat)"
+  sum "           database restore: rollback-vm.sh --restore-db --yes-lose-writes-since $RUN_STAMP (not rehearsed yet; ask Nat)"
   case $code in
     0) ;;
     8) DOWN_REASON="the unit failed on the new code; roll back with scripts/self-host/rollback-vm.sh or ask Nat"; die 8 "the unit failed after the start" ;;
