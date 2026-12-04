@@ -16,8 +16,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 // Checkout-relative files that are always fetched, whether or not the crawl reaches them. The
-// first is the file whose import broke on 3 Dec 2026.
-export const CANARIES = ["packages/chat-ui/src/markdown-math.web.tsx"];
+// first is the file whose import broke on 3 Dec 2026. The script also runs against older commits
+// (a rollback runs the newer copy of this script against the older tree), so a canary that is not
+// in --root is skipped, not failed; the crawl fails only when none of them is there. Keep at least
+// one canary that every commit a rollback may reach still has: markdown.web.tsx predates the fork.
+export const CANARIES = [
+  "packages/chat-ui/src/markdown-math.web.tsx",
+  "packages/chat-ui/src/markdown.web.tsx",
+];
 
 // Text Vite puts in an error response, or in a module it could not transform.
 export const ERROR_MARKERS = [
@@ -314,15 +320,17 @@ export async function smoke(options, io = { out: console.log }) {
       const pathname = sameOriginPath(specifier, `${options.base}/`, options.base);
       if (pathname) enqueue(pathname);
     }
-    for (const canary of canaryUrls(options.root)) {
-      if (!existsSync(canary.file)) {
-        failures.push({
-          url: canary.url,
-          problem: "canary file is missing from --root (update CANARIES in smoke-dev.mjs?)",
-        });
-      } else {
-        enqueue(canary.url);
-      }
+    const skipped = [];
+    const canaries = canaryUrls(options.root);
+    for (const canary of canaries) {
+      if (existsSync(canary.file)) enqueue(canary.url);
+      else skipped.push(canary.url);
+    }
+    if (skipped.length === canaries.length) {
+      failures.push({
+        url: "",
+        problem: `none of the ${canaries.length} canary files is in --root ${options.root} (update CANARIES in smoke-dev.mjs?)`,
+      });
     }
 
     // A fixed pool of workers drains the queue; a worker that finds the queue empty waits until
@@ -358,7 +366,7 @@ export async function smoke(options, io = { out: console.log }) {
       }
     }
     await Promise.all(Array.from({ length: options.concurrency }, () => worker()));
-    return { failures, seen, guardTripped, outdated };
+    return { failures, seen, guardTripped, outdated, skipped };
   }
 
   let result;
@@ -387,6 +395,9 @@ export async function smoke(options, io = { out: console.log }) {
     problems.push(
       `stopped at the guard of ${options.maxModules} modules; the graph is larger or the crawl is looping (--max-modules)`,
     );
+  }
+  for (const url of result.skipped ?? []) {
+    io.out(`SKIP ${options.base}${url} canary skipped: not in this commit`);
   }
   for (const { url, problem } of failures.slice(0, MAX_FAILURE_LINES)) {
     io.out(`FAIL ${options.base}${url} ${problem}`);

@@ -127,6 +127,11 @@ the next step. Whoever ran the script relays a non-zero exit to Nat at once; the
 If the unit was not running when the run started, a failure after the stop leaves it down: exits
 2, 3 and 4 then also end with `RAKAZO IS DOWN:` and write `down-since`.
 
+When exit 7 names `module graph`, the run log has `smoke-dev.mjs`'s `FAIL` lines. A `SKIP` line for a
+canary is not a failure: the checkout (after a rollback, an older one) does not have that file.
+`none of the 2 canary files is in --root` means `CANARIES` in `smoke-dev.mjs` needs updating, not
+that Rakazo is broken; check the web app on the phone before acting on it.
+
 ## Rollback (code only)
 
 ```sh
@@ -268,8 +273,13 @@ What it does:
 - Fetches `/`, then every `<script type="module">` and everything those import, breadth first:
   static imports, re-exports and `import("…")`, including lazy routes and Vite's pre-bundled
   dependencies.
-- Always fetches `/@fs<checkout>/packages/chat-ui/src/markdown-math.web.tsx`, the file whose import
-  broke on 3 Dec.
+- Always fetches the canaries under `/@fs<checkout>/`: `packages/chat-ui/src/markdown-math.web.tsx`,
+  the file whose import broke on 3 Dec, and `packages/chat-ui/src/markdown.web.tsx`, which every
+  commit since the fork has. A canary the checkout does not have is skipped with
+  `SKIP <url> canary skipped: not in this commit`, not failed: a rollback runs the newer copy of
+  this script against an older tree (found in the T5 rehearsal, where rollbacks to 6e755bb4d ended
+  exit 7 on a healthy stack). It fails only when none of the canaries is there, and a skipped
+  canary never hides a broken import elsewhere in the graph.
 - Fails on any non-2xx answer, or a body containing `Failed to resolve import`,
   `Pre-transform error` or `does the file exist?`. When Vite answers 504 `Outdated Optimize Dep`,
   it retries 3 times, 2 s apart, then starts the whole crawl again from `/` once.
