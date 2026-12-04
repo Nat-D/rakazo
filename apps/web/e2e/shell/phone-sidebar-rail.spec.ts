@@ -261,6 +261,26 @@ async function touchDrag(page: Page, x: number, fromY: number, toY: number) {
   await cdp.detach();
 }
 
+/**
+ * Waits until `scroller` has kept the same scrollTop for half a second. A tap during a touch fling
+ * only stops the fling and is not delivered as a click.
+ */
+async function scrollSettled(scroller: Locator) {
+  let last = Number.NaN;
+  let still = 0;
+  await expect
+    .poll(
+      async () => {
+        const top = await scroller.evaluate((node) => node.scrollTop);
+        still = top === last ? still + 1 : 0;
+        last = top;
+        return still;
+      },
+      { intervals: [100], timeout: 10_000 },
+    )
+    .toBeGreaterThanOrEqual(5);
+}
+
 /** What `elementFromPoint` hits at a point lies inside `selector`. */
 function hitsInside(page: Page, point: { x: number; y: number }, selector: string) {
   return page.evaluate(
@@ -444,6 +464,7 @@ for (const viewport of RAIL_VIEWPORTS) {
         .poll(() => transcript.evaluate((node) => node.scrollTop))
         .toBeLessThan(before - 100);
       await expect(closeNavigation).toHaveCount(0);
+      await scrollSettled(transcript);
 
       // A tap on a tile at the edge opens that chat, not the drawer.
       await page.touchscreen.tap(16, await tileYAt(page, bots.short, 16));
