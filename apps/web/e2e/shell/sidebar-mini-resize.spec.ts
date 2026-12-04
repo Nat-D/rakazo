@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import {
   captureScreenshot,
@@ -6,6 +7,32 @@ import {
   rpc,
   signup,
 } from "../helpers/helpers";
+
+// Fork only: like the phone rail spec, skip the model and integration steps so onboarding
+// finishes where no model is configured.
+async function prepareOnboarding(page: Page) {
+  await page.route("**/rpc/me", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { json: Record<string, unknown> };
+    await route.fulfill({ response, json: { json: { ...body.json, needsModel: false } } });
+  });
+  await page.route("**/rpc/integrationSetup/get", (route) =>
+    route.fulfill({
+      json: {
+        json: {
+          canConfigure: false,
+          needsSetup: false,
+          providers: [],
+          webUrl: "https://example.test/integrations/setup",
+        },
+      },
+    }),
+  );
+}
+
+test.beforeEach(async ({ page }) => {
+  await prepareOnboarding(page);
+});
 
 test("sidebar rail keeps chats interactive and remembers a dragged width", async ({
   page,
@@ -46,6 +73,9 @@ test("sidebar rail keeps chats interactive and remembers a dragged width", async
   await expect(sidebar).toHaveCSS("width", "72px");
   await expect(row).toHaveAccessibleName("Research");
   await expect(row).toHaveAccessibleDescription(/unread/);
+  // Fork only (D4(b)): the desktop rail names its avatars like the phone rail, in the same 72 px.
+  await expect(row.locator("[data-rail-label]")).toHaveText("Research");
+  await expect(row.locator("[data-rail-label]")).toBeVisible();
   await page.getByTestId("restore-bots-sidebar").click();
   await expect(sidebar.getByRole("textbox", { name: "Search", exact: true })).toHaveValue(
     "no roster matches",
@@ -132,6 +162,7 @@ test("sidebar resize follows RTL and reduced motion", async ({ page }, testInfo)
   await handle.press("Home");
   await expect(sidebar).toHaveCSS("width", "72px");
   const row = sidebar.locator("[data-roster-bot-id]").first();
+  await expect(row.locator("[data-rail-label]")).toBeVisible();
   await row.hover();
   const tooltip = page.locator('[data-slot="tooltip-content"]');
   await expect(tooltip).toBeVisible();
@@ -216,6 +247,11 @@ test("sidebar snaps its layout during a held drag in both directions", async ({
   const minimize = page.getByTestId("minimize-bots-sidebar");
   await page.getByTestId("minimize-bots-sidebar").click();
   await expect(sidebar).toHaveCSS("width", "72px");
+  await expect(sidebar.locator("[data-rail-label]")).toContainText([
+    "Research",
+    "Notes",
+    "Planner",
+  ]);
   await captureFrame("sidebar-mini-tight-spacing");
   await handle.hover({ position: { x: 4, y: 300 } });
   const edge = (await handle.boundingBox())!;

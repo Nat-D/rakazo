@@ -675,7 +675,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
         roster={
           <SidebarRoster
             mini={sidebar.mini}
-            railLabels={sidebar.phoneRail.on}
+            phoneRail={sidebar.phoneRail.on}
             sidebarGroups={sidebar.sidebarGroups}
             collapsedSidebarSections={collapsedSidebarSections}
             bootstrapMe={bootstrapMe}

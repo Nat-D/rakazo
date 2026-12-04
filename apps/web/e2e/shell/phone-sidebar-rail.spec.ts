@@ -630,18 +630,213 @@ test.describe("phone rail content at the narrowest chat width", () => {
   });
 });
 
-test.describe("desktop mini rail", () => {
-  test.use({ viewport: { width: 1400, height: 900 }, hasTouch: false, isMobile: false });
+/** Signs up on a 768 px or wider screen, adds the named bots and minimizes the sidebar. */
+async function setUpDesktopRail(page: Page, label: string, extra: string[] = []) {
+  await prepareOnboarding(page);
+  await signup(page, `phone-rail-${label}-${Date.now()}@rakazo.test`, "password12", "Rail Test");
+  await completeOnboarding(page);
+  const create = async (name: string) =>
+    (
+      await rpc<{ id: string }>(page, "bots/create", {
+        name,
+        description: "",
+        instructions: "",
+        notifyOnFinish: true,
+        computerMode: "team",
+      })
+    ).id;
+  const research = await create("Research");
+  const short = await create("A");
+  const long = await create(LONG_NAME);
+  const thai = await create(THAI_NAME);
+  for (const name of extra) await create(name);
+  await rpc(page, "threads/markUnread", { botId: research });
+  await page.reload();
+  await page.getByTestId("minimize-bots-sidebar").click();
+  const sidebar = page.getByTestId("bots-sidebar");
+  await expect(sidebar).toHaveCSS("width", "72px");
+  await expect(page.getByTestId("restore-bots-sidebar")).toBeVisible();
+  return { research, short, long, thai };
+}
 
-  test("stays icon-only without names", async ({ page }) => {
-    // 14. D4(a): only the phone rail names its avatars.
-    await prepareOnboarding(page);
-    await signup(page, `phone-rail-desktop-${Date.now()}@rakazo.test`, "password12", "Rail Test");
-    await completeOnboarding(page);
-    await page.getByTestId("minimize-bots-sidebar").click();
+/** The roster's scroll area: the nearest ancestor of a tile that scrolls vertically. */
+async function rosterScroller(page: Page, botId: string) {
+  const handle = await tile(page, botId).evaluateHandle((node) => {
+    let element = node.parentElement;
+    while (element && getComputedStyle(element).overflowY !== "auto") {
+      element = element.parentElement;
+    }
+    if (!element) throw new Error("no scroll area");
+    return element;
+  });
+  const element = handle.asElement();
+  if (!element) throw new Error("no scroll area");
+  return element;
+}
+
+// 14. D4(b): the 768 px and wider mini rail names its avatars like the phone rail, everywhere.
+for (const surface of [
+  { name: "desktop", viewport: { width: 1400, height: 900 }, touch: false },
+  // The unfolded phone in landscape gets the desktop layout.
+  { name: "unfolded landscape", viewport: { width: 829, height: 690 }, touch: true },
+]) {
+  test.describe(`desktop mini rail on ${surface.name}`, () => {
+    test.use({ viewport: surface.viewport, hasTouch: surface.touch, isMobile: surface.touch });
+
+    test("names its avatars like the phone rail", async ({ page }, testInfo) => {
+      const bots = await setUpDesktopRail(page, `wide-${surface.viewport.width}`);
+      const sidebar = page.getByTestId("bots-sidebar");
+      await expect(page.getByRole("button", { name: "Open navigation" })).toHaveCount(0);
+
+      // Check 9 at this width: one label under each avatar, inside its tile.
+      for (const [id, name] of [
+        [bots.research, "Research"],
+        [bots.short, "A"],
+        [bots.long, LONG_NAME],
+        [bots.thai, THAI_NAME],
+      ] as const) {
+        const row = tile(page, id);
+        const label = row.locator("[data-rail-label]");
+        await expect(label).toHaveCount(1);
+        await expect(label).toBeVisible();
+        await expect(label).toHaveText(name);
+        const [rowBox, avatarBox, labelBox] = await settledBoxes(row, [
+          ":scope > span",
+          "[data-rail-label]",
+        ]);
+        expect(labelBox.y).toBeGreaterThanOrEqual(avatarBox.y + avatarBox.height - 0.5);
+        expect(labelBox.x).toBeGreaterThanOrEqual(rowBox.x - 0.5);
+        expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 0.5);
+      }
+
+      // D5(a): one line with an ellipsis, inside the 72 px rail, every tile the same height.
+      const longRow = tile(page, bots.long);
+      const longLabel = longRow.locator("[data-rail-label]");
+      expect(await longLabel.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      await expect(longLabel).toHaveCSS("text-overflow", "ellipsis");
+      await expect(longLabel).toHaveCSS("white-space", "nowrap");
+      await expect(sidebar).toHaveCSS("width", "72px");
+      const content = await sidebar.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        const start = rect.left + node.clientLeft;
+        return { start, end: start + node.clientWidth };
+      });
+      const longBox = await settledBox(longRow);
+      expect(longBox.x).toBeGreaterThanOrEqual(content.start - 0.5);
+      expect(longBox.x + longBox.width).toBeLessThanOrEqual(content.end + 0.5);
+      expect(longBox.height).toBeCloseTo((await settledBox(tile(page, bots.short))).height, 0);
+      await expect(tile(page, bots.thai).locator("[data-rail-label]")).toHaveCSS(
+        "overflow-y",
+        "visible",
+      );
+
+      // The full name stays in the accessible name; the tooltip, not a native title, shows it.
+      await expect(longRow).toHaveAccessibleName(LONG_NAME);
+      await expect(longRow).not.toHaveAttribute("title", /.*/);
+      const research = tile(page, bots.research);
+      await expect(research).toHaveAccessibleDescription(/unread/);
+
+      // The unread dot clears the label.
+      const [, dot, researchLabel] = await settledBoxes(research, [
+        "[data-roster-unread-dot]",
+        "[data-rail-label]",
+      ]);
+      const overlaps =
+        dot.x < researchLabel.x + researchLabel.width &&
+        researchLabel.x < dot.x + dot.width &&
+        dot.y < researchLabel.y + researchLabel.height &&
+        researchLabel.y < dot.y + dot.height;
+      expect(overlaps).toBe(false);
+      await captureScreenshot(page, testInfo, `desktop-rail-labels-${surface.viewport.width}`);
+
+      // The header and footer actions still work beside the taller tiles.
+      await page.getByTestId("create-menu-trigger").click();
+      await expect(page.getByTestId("create-new-bot")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("create-new-bot")).toHaveCount(0);
+      await page.getByTestId("user-menu-trigger").click();
+      await expect(page.getByTestId("account-menu-header")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("account-menu-header")).toBeHidden();
+
+      if (!surface.touch) {
+        // The hover tooltip still shows the full name beside the tile.
+        await page.mouse.move(700, 450);
+        await longRow.hover();
+        const tooltip = page
+          .locator('[data-slot="tooltip-content"]')
+          .filter({ hasText: LONG_NAME });
+        await expect(tooltip).toBeVisible();
+        await expect
+          .poll(async () => {
+            const label = await tooltip.boundingBox();
+            const icon = await longRow.boundingBox();
+            return label && icon ? label.x >= icon.x + icon.width : false;
+          })
+          .toBe(true);
+        await captureScreenshot(page, testInfo, "desktop-rail-labels-tooltip");
+      }
+
+      await tile(page, bots.short).click();
+      await expect(page).toHaveURL(new RegExp(`/app/${bots.short}$`));
+      await expect(tile(page, bots.short)).toHaveAttribute("aria-current", "page");
+      await page.getByTestId("restore-bots-sidebar").click();
+      await expect(sidebar).not.toHaveCSS("width", "72px");
+      await expect(sidebar.locator("[data-rail-label]")).toHaveCount(0);
+    });
+  });
+}
+
+test.describe("desktop mini rail with a long roster", () => {
+  test.use({ viewport: { width: 1400, height: 700 }, hasTouch: false, isMobile: false });
+
+  test("scrolls between its fixed header and footer and still reorders by drag", async ({
+    page,
+  }, testInfo) => {
+    const extra = Array.from({ length: 10 }, (_, index) => `Helper ${index + 1}`);
+    const bots = await setUpDesktopRail(page, "wide-long", extra);
     const sidebar = page.getByTestId("bots-sidebar");
-    await expect(sidebar).toHaveCSS("width", "72px");
-    await expect(sidebar.locator("[data-roster-bot-id]").first()).toBeVisible();
-    await expect(sidebar.locator("[data-rail-label]")).toHaveCount(0);
+    const rows = sidebar.locator("[data-roster-bot-id]");
+    await expect(rows).toHaveCount(15);
+    const scroller = await rosterScroller(page, bots.research);
+    expect(await scroller.evaluate((node) => node.scrollHeight > node.clientHeight + 100)).toBe(
+      true,
+    );
+
+    // Scrolled to its end, the last tile shows whole between the header and footer actions.
+    await scroller.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const last = rows.last();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(last.locator("[data-rail-label]")).toBeVisible();
+    const lastBox = await settledBox(last);
+    const createBox = await box(page.getByTestId("create-menu-trigger"));
+    const userBox = await box(page.getByTestId("user-menu-trigger"));
+    const scrollBox = await scroller.boundingBox();
+    if (!scrollBox) throw new Error("no scroll area box");
+    expect(createBox.y + createBox.height).toBeLessThanOrEqual(scrollBox.y + 0.5);
+    expect(userBox.y).toBeGreaterThanOrEqual(scrollBox.y + scrollBox.height - 0.5);
+    expect(userBox.y + userBox.height).toBeLessThanOrEqual(700 + 0.5);
+    expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(userBox.y + 0.5);
+    await expect(page.getByTestId("restore-bots-sidebar")).toBeInViewport();
+    await captureScreenshot(page, testInfo, "desktop-rail-labels-long-roster");
+
+    // Drag reordering still works on the labelled tiles.
+    await scroller.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    const order = () =>
+      rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-roster-bot-id")));
+    const before = await order();
+    const shortIndex = before.indexOf(bots.short);
+    const researchIndex = before.indexOf(bots.research);
+    expect(shortIndex).toBeGreaterThan(researchIndex);
+    const reorderSaved = page.waitForResponse(
+      (response) => response.url().includes("/rpc/bots/reorder") && response.ok(),
+    );
+    await tile(page, bots.short).dragTo(tile(page, bots.research));
+    await reorderSaved;
+    await expect.poll(async () => (await order()).indexOf(bots.short)).toBe(researchIndex);
   });
 });
