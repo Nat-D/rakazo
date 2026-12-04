@@ -16,7 +16,10 @@ case $1 in
       sleep 30
     fi
     fails install-fail && exit 1
-    if knob install-touch; then echo "touched by install" >>README.md; fi
+    if knob install-touch; then
+      touched=$(knob_value install-touch)
+      echo "touched by install" >>"${touched:-README.md}"
+    fi
     ;;
   db:generate) fails generate-fail && exit 1 ;;
 esac

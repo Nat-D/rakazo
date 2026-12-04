@@ -3,4 +3,5 @@
 source "$(dirname "$0")/_common"
 if [[ $1 == -C ]]; then shown=("${@:3}"); else shown=("$@"); fi
 record "git[$(unit_state)] ${shown[*]}"
+if knob merge-fail && [[ ${shown[0]} == merge ]]; then exit 1; fi
 exec "$SHIM_REAL_GIT" "$@"

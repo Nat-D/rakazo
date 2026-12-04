@@ -19,7 +19,12 @@ in_container() { # script dbname
       ;;
     *pg_restore*)
       knob restore-list-fail && exit 1
-      grep -q PGDMP && printf ';\n; Archive\n1; 0 0 TABLE DATA public _prisma_migrations owner\n'
+      grep -q PGDMP || exit 0
+      printf ';\n; Archive\n'
+      knob restore-list-no-data || printf '1; 0 0 TABLE DATA public _prisma_migrations owner\n'
+      # A real database's list goes on for hundreds of KiB after that line; this is about 2 MiB, so a
+      # reader that stops at the match leaves writes that get SIGPIPE.
+      if knob restore-list-long; then yes '2; 0 0 INDEX public idx_example owner' | head -n 50000; fi
       ;;
     *POSTGRES_DB*) [[ $db == "$(knob_value postgres-db sentineldb7f3a)" ]] ;;
     *psql*)

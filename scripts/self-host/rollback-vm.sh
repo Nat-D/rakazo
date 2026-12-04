@@ -55,7 +55,16 @@ main() {
   local to=""
   while (($#)); do
     case $1 in
-      --to) to=${2:-}; shift 2 || true ;;
+      --to)
+        if [[ -z ${2:-} ]]; then
+          echo "--to needs a commit" >&2
+          usage >&2
+          rm -rf -- "$COPY_DIR"
+          return 2
+        fi
+        to=$2
+        shift 2
+        ;;
       --restore-db)
         echo "--restore-db is not available yet (PR B). A database restore is done by hand with Nat (README \"Database restore\")." >&2
         rm -rf -- "$COPY_DIR"
@@ -124,6 +133,8 @@ main() {
     local code=0
     forget_held_back "${forget[@]}" || code=$?
     if ((code == 3)); then
+      # TRAP_DUE was read before the stop; the migration is applied now, so it is no longer due.
+      if db_status; then mapfile -t TRAP_DUE < <(due_at HEAD); fi
       die 2 "a held-back migration was applied while the rollback ran; nothing was forgotten. Restore by hand with Nat (README \"Database restore\")"
     elif ((code != 0)); then
       die 4 "could not forget the held-back migrations (run log); nothing was forgotten"

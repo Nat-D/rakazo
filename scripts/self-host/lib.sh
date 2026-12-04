@@ -93,7 +93,7 @@ prune_runs() {
 
 state_get() { # file key
   [[ -f $1 ]] || return 0
-  sed -n "s/^$2=//p" "$1" | head -n1
+  sed -n "/^$2=/{s///p;q}" "$1"
 }
 write_state() { # file key=value...
   local file=$1
@@ -175,7 +175,7 @@ compose() {
 
 pg_container_id() {
   if [[ $CFG_db_backend == compose ]]; then
-    compose ps -a -q postgres 2>/dev/null | head -n1
+    compose ps -a -q postgres 2>/dev/null | sed -n 1p
   else
     docker inspect -f '{{.Id}}' rakazo-dev-postgres 2>/dev/null
   fi
@@ -212,23 +212,24 @@ psql_in() { pg_sh "$PSQL"; }
 # Section 4.1: env-probe.mjs confirms the configured backend, ports, hosts and Serve settings.
 check_settings() {
   local expect=() out code=0
-  DBNAME_FILE=$(mktemp "$STATE/.dbname-XXXXXX")
   if [[ $CFG_db_backend == compose ]]; then
     local published
-    published=$(compose port postgres 5432 2>/dev/null | head -n1) ||
+    published=$(compose port postgres 5432 2>/dev/null | sed -n 1p) ||
       die 2 "Compose postgres is not running or publishes no port (project from the config)"
     [[ ${published%:*} =~ ^(127\.[0-9.]+|\[::1\])$ ]] || die 2 "Compose postgres is not published on loopback"
     expect=(--expect-port "${published##*:}")
   fi
+  DBNAME_FILE=$(mktemp "$STATE/.dbname-XXXXXX")
   out=$(node "$SCRIPT_DIR/env-probe.mjs" --root "$ROOT" "${expect[@]}" --db-name-file "$DBNAME_FILE" \
     --check --backend "$CFG_db_backend" --tailnet "$CFG_tailnet" --dev-host "$CFG_dev_host") || code=$?
+  DBNAME=$(<"$DBNAME_FILE")
+  rm -f "$DBNAME_FILE"
+  DBNAME_FILE=""
   note "settings: $out"
   if ((code != 0)); then
     say "$out" | grep '^refused:' || true
     die 2 "the settings do not match the config (above); nothing was changed"
   fi
-  DBNAME=$(<"$DBNAME_FILE")
-  rm -f "$DBNAME_FILE"
   [[ $CFG_db_backend == managed ]] && DBNAME=rakazo
   if [[ $CFG_db_backend == compose ]]; then
     # shellcheck disable=SC2016
@@ -384,7 +385,7 @@ migrations_at() { g ls-tree --name-only "$1:$MIGRATIONS_DIR" 2>/dev/null || true
 deferred_at() {
   local name
   for name in $(migrations_at "$1"); do
-    [[ $(g show "$1:$MIGRATIONS_DIR/$name/migration.sql" 2>/dev/null | head -c ${#DEFERRED_MARKER}) == "$DEFERRED_MARKER" ]] && echo "$name"
+    [[ $(g show "$1:$MIGRATIONS_DIR/$name/migration.sql" 2>/dev/null | sed -n 1p) == "$DEFERRED_MARKER"* ]] && echo "$name"
   done
   return 0
 }
@@ -402,23 +403,28 @@ due_at() {
 
 newest_dump() {
   # shellcheck disable=SC2012
-  ls -1t "$BACKUPS"/rakazo-*.dump "$BACKUPS"/bootstrap-*.dump 2>/dev/null | head -n1 || true
+  ls -1t "$BACKUPS"/rakazo-*.dump "$BACKUPS"/bootstrap-*.dump 2>/dev/null | sed -n 1p || true
 }
 
+# The list is read in full before grep looks at it: `pg_restore --list | grep -q` under pipefail
+# fails when grep exits at the match and the next write gets SIGPIPE (GNU grep also stops early when
+# its output is /dev/null).
 verify_dump() { # file -> 0 when pg_restore --list reads it and it holds _prisma_migrations data
   [[ -s $1 ]] || return 1
+  local list
   # shellcheck disable=SC2016
-  pg_sh 'exec pg_restore --list' <"$1" 2>>"$RUN_LOG" | grep -q 'TABLE DATA .*_prisma_migrations'
+  list=$(pg_sh 'exec pg_restore --list' <"$1" 2>>"$RUN_LOG") || return 1
+  grep -q 'TABLE DATA .*_prisma_migrations' <<<"$list"
 }
 
 # Review note: the VM held a deferred migration from 3 Dec 2026 before this script existed, so any
 # start applies it. The first run therefore needs a dump Nat took by hand (README "First run").
 check_bootstrap_dump() {
   # shellcheck disable=SC2012
-  [[ -n $(ls -1 "$BACKUPS"/rakazo-*.dump 2>/dev/null | head -n1 || true) ]] && return 0
+  [[ -n $(ls -1 "$BACKUPS"/rakazo-*.dump 2>/dev/null | sed -n 1p || true) ]] && return 0
   local dump
   # shellcheck disable=SC2012
-  dump=$(ls -1t "$BACKUPS"/bootstrap-*.dump 2>/dev/null | head -n1 || true)
+  dump=$(ls -1t "$BACKUPS"/bootstrap-*.dump 2>/dev/null | sed -n 1p || true)
   [[ -n $dump ]] || die 2 "first run: take the one-time manual dump first (README \"First run\"); no dump in $BACKUPS"
   verify_dump "$dump" || die 2 "first run: the manual dump $(basename "$dump") is empty or unreadable; take it again (README \"First run\")"
   say "first run: manual dump $(basename "$dump") found and readable ✓"
@@ -512,12 +518,12 @@ install_and_generate() { # retries -> 0, or 1 when install or generate failed
 # Step 8: a lifecycle script or generator that wrote into the tree is undone, so the tree equals
 # the reviewed commit and the next preflight passes.
 restore_tracked_changes() {
-  local changed
-  changed=$(g diff --name-only HEAD --)
-  [[ -z $changed ]] && return 0
-  g restore --source=HEAD --staged --worktree -- $changed
+  local changed=()
+  mapfile -d '' -t changed < <(g diff -z --no-renames --name-only HEAD --)
+  ((${#changed[@]})) || return 0
+  g --literal-pathspecs restore --source=HEAD --staged --worktree -- "${changed[@]}"
   local list
-  list=$(join_by , $changed)
+  list=$(join_by , "${changed[@]}")
   note "install changed tracked files: $list (restored)"
   sum "⚠ install changed tracked files: $list (restored)"
 }
@@ -701,14 +707,14 @@ smoke() {
     --request-log "$STATE/$RUN_ID.smoke-requests.log" 2>&1) || smoke_code=$?
   note "$smoke_out"
   if ((smoke_code != 0)); then
-    printf '%s\n' "$smoke_out" | head -n 20 | cut200
+    head -n 20 <<<"$smoke_out" | cut200
     unit_down && { fail 8 "module graph (unit $(unit_state))"; return; }
     SMOKE_RETRYABLE=1
     collect_held
     fail 7 "module graph"
     return
   fi
-  checks+=("module graph ✓ ($(printf '%s\n' "$smoke_out" | grep -o '[0-9]* modules' | head -n1))")
+  checks+=("module graph ✓ ($(grep -o '[0-9]* modules' <<<"$smoke_out" | sed -n 1p))")
 
   local errors count
   errors=$(journal_since_start | grep -E 'Failed to resolve import|Pre-transform error|Internal server error|ERR_MODULE_NOT_FOUND|Cannot find module' || true)
@@ -716,7 +722,7 @@ smoke() {
   collect_held
   if ((count > 0)); then
     say "journal: $count resolve errors since the start:"
-    printf '%s\n' "$errors" | head -n 5 | cut200
+    head -n 5 <<<"$errors" | cut200
     SMOKE_RETRYABLE=1
     down_or "journal: $count resolve errors"
     return
@@ -768,9 +774,20 @@ journal_errors_for_exit8() {
 # started it, it starts it, unless node_modules may not match the tree (9) or the start would apply
 # a held deferred migration with no dump from this run (10).
 finish() {
-  local code=$1
+  local code=$1 down=0
   set +e
-  if ((STOPPED && !STARTED && WAS_ACTIVE)); then
+  [[ -n ${DBNAME_FILE:-} ]] && rm -f "$DBNAME_FILE"
+  if ((STOPPED && !STARTED && !WAS_ACTIVE)); then
+    # The unit was already down before this run, so nothing restarts it: still down, whatever code.
+    down=1
+    if [[ -f $STATE/deps-untrusted ]]; then
+      code=9
+      [[ -n ${DOWN_REASON:-} ]] ||
+        DOWN_REASON="dependencies do not match the code; run scripts/self-host/update-vm.sh when the network is back"
+    fi
+    [[ -n ${DOWN_REASON:-} ]] ||
+      DOWN_REASON="the unit was not running before this run, and the run stopped before its start; see README \"Rakazo is down\""
+  elif ((STOPPED && !STARTED && WAS_ACTIVE)); then
     if [[ -f $STATE/deps-untrusted ]]; then
       code=9
       DOWN_REASON="dependencies do not match the code; run scripts/self-host/update-vm.sh when the network is back"
@@ -795,7 +812,7 @@ finish() {
   local line
   for line in "${SUMMARY[@]}"; do say "$line"; done
   [[ -n ${RUN_LOG:-} ]] && say "log        $RUN_LOG"
-  if ((code == 6 || code == 8 || code == 9 || code == 10)); then
+  if ((down || code == 6 || code == 8 || code == 9 || code == 10)); then
     if ((code == 8)); then
       say "journal since the start (filtered):"
       journal_errors_for_exit8

@@ -41,7 +41,7 @@ probe_report() {
     load_config_quiet
     if [[ ${CFG_db_backend:-} == compose && -n ${CFG_compose_project:-} ]]; then
       local published
-      published=$(compose port postgres 5432 2>/dev/null | head -n1 || true)
+      published=$(compose port postgres 5432 2>/dev/null | sed -n 1p || true)
       [[ -n $published ]] && expect=(--expect-port "${published##*:}")
     fi
   fi
@@ -58,7 +58,7 @@ probe_report() {
 compose_args() {
   [[ $1 == *compose* ]] || return 0
   local project files
-  project=$(grep -Eo '(-p|--project-name)[ =][^ ]+' <<<"$1" | head -n1 | sed -E 's/^(-p|--project-name)[ =]//')
+  project=$(grep -Eo '(-p|--project-name)[ =][^ ]+' <<<"$1" | sed -n 1p | sed -E 's/^(-p|--project-name)[ =]//')
   files=$(grep -Eo '(-f|--file)[ =][^ ]+' <<<"$1" | sed -E 's/^(-f|--file)[ =]//' | paste -sd ' ' -)
   echo " compose_project=${project:-default} compose_files=${files:-default}"
 }
@@ -212,6 +212,11 @@ main() {
     if [[ $(g rev-parse HEAD) != "$OLD" || -n $(g status --porcelain --untracked-files=no) ]]; then
       reset_main_to "$OLD" && [[ -z $(g status --porcelain --untracked-files=no) ]] ||
         die 9 "the fast-forward failed and the tree could not be reset to the old commit"
+    fi
+    if [[ -n $marker_old ]]; then
+      # node_modules is whatever the cut-off run left, and this run installed nothing.
+      DOWN_REASON="dependencies do not match the code; run scripts/self-host/update-vm.sh again (it installs before it starts), or ask Nat"
+      die 9 "git merge --ff-only to the pinned commit failed after an earlier run was cut off; not started"
     fi
     clear_deps_marker
     die 3 "git merge --ff-only to the pinned commit failed"

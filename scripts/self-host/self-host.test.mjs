@@ -786,6 +786,30 @@ describe("T1: preflight refusals", { concurrency: 4 }, () => {
       assert.match(r.stdout, /first run: take the one-time manual dump first/);
     }));
 
+  test("a readable dump passes when pg_restore --list goes on for megabytes after the match", () =>
+    withWorld({}, async (w) => {
+      w.knob("restore-list-long");
+      w.push(migration("20261204000000_add"));
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.stdout, /manual dump bootstrap-.* found and readable/);
+      for (const f of readdirSync(w.backups).filter((name) => name.startsWith("rakazo-")))
+        rmSync(path.join(w.backups, f));
+      w.knob("restore-list-no-data");
+      const refused = await w.update();
+      assert.equal(refused.code, 2, refused.all);
+      assert.match(refused.stdout, /the manual dump bootstrap-.* is empty or unreadable/);
+    }));
+
+  test("a settings refusal leaves no temp file with the database name", () =>
+    withWorld({ env: [...DEFAULT_ENV, "WEB_PORT=5180"] }, async (w) => {
+      await refusedBeforeStop(w);
+      assert.deepEqual(
+        readdirSync(w.state).filter((f) => f.startsWith(".dbname-")),
+        [],
+      );
+    }));
+
   test("a changed unit shape or a missing config key is refused", () =>
     withWorld({}, async (w) => {
       w.config.unit_hash = "0".repeat(64);
@@ -871,6 +895,34 @@ describe("T1: git positions", { concurrency: 4 }, () => {
       assert.equal(w.git("status", "--porcelain", "--untracked-files=no"), "");
       w.unknob("install-touch");
       assert.equal((await w.update()).code, 0);
+    }));
+
+  test("a tracked path with a space that install changes is restored as one path", () =>
+    withWorld({}, async (w) => {
+      w.commit({ "docs/a b.md": "doc\n" });
+      w.git("push", "-q", "origin", "main");
+      w.push(migration("20261204000000_add"));
+      w.knob("install-touch", "docs/a b.md");
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.stdout, /install changed tracked files: docs\/a b.md \(restored\)/);
+      assert.equal(w.git("status", "--porcelain", "--untracked-files=no"), "");
+    }));
+
+  test("after a cut-off run, a failed fast-forward keeps the mark and exits 9 without a start", () =>
+    withWorld({}, async (w) => {
+      w.commit(migration("20261204000000_add"));
+      w.git("push", "-q", "origin", "main");
+      mkdirSync(w.state, { recursive: true });
+      writeFileSync(path.join(w.state, "deps-untrusted"), `old=${w.old}\nnew=${w.head()}\nat=x\n`);
+      w.push(migration("20261205000000_add"));
+      w.knob("merge-fail");
+      const r = await w.update();
+      assert.equal(r.code, 9, r.all);
+      assert.equal(w.starts(), 0);
+      assert.equal(w.head(), w.old);
+      assert.equal(w.stateKey("deps-untrusted", "old"), w.old);
+      assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN: dependencies do not match the code/);
     }));
 
   test("the scripts run from a private copy: NEW rewriting them mid-run changes nothing", () =>
@@ -961,6 +1013,18 @@ describe("T1: failures after the stop", { concurrency: 4 }, () => {
       );
       assert.ok(w.stateFile("down-since"));
       assert.deepEqual(w.db("applied"), ["20260101000000_init"]);
+    }));
+
+  test("a unit already down before the run stays down on exit 4, and says so", () =>
+    withWorld({}, async (w) => {
+      w.setUnit("inactive");
+      w.push(migration("20261204000000_add"));
+      w.knob("dump-fail");
+      const r = await w.update();
+      assert.equal(r.code, 4, r.all);
+      assert.equal(w.starts(), 0);
+      assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN: the unit was not running before this run/);
+      assert.ok(w.stateFile("down-since"));
     }));
 
   test("a changed Postgres container after the stop exits 4, never runs a new one", () =>
@@ -1241,6 +1305,29 @@ describe("T1: code-only rollback", { concurrency: 4 }, () => {
       assert.equal(r.code, 0, r.all);
       assert.equal(w.head(), base);
     }));
+
+  test("a held-back migration applied while the rollback ran: the trap restarts the unchanged tree, exit 2", () =>
+    withWorld({}, async (w) => {
+      const fresh = w.push(migration(DEFERRED, true));
+      assert.equal((await w.update()).code, 0);
+      w.knob("on-stop", `echo ${DEFERRED} >>"$SHIM_STATE/db/applied"\n`);
+      const r = await w.rollback();
+      assert.equal(r.code, 2, r.all);
+      assert.match(r.stdout, /applied while the rollback ran/);
+      assert.equal(w.head(), fresh);
+      assert.equal(w.starts(), 2);
+      assert.equal(w.unitState(), "active");
+      assert.ok(!r.stdout.includes("RAKAZO IS DOWN"));
+    }));
+
+  test("--to without a commit is a usage error", { timeout: 20000 }, () =>
+    withWorld({}, async (w) => {
+      const r = await w.rollback(["--to"]);
+      assert.equal(r.code, 2);
+      assert.match(r.stderr, /--to needs a commit/);
+      assert.ok(!readdirSync(w.state).some((f) => f.startsWith("run-")), "the copy is removed");
+    }),
+  );
 
   test("--restore-db is not part of this version", () =>
     withWorld({}, async (w) => {

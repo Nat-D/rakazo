@@ -110,18 +110,21 @@ strings.
 **6, 8, 9 and 10 mean Rakazo is down.** The last line then starts with `RAKAZO IS DOWN:` and names
 the next step. Whoever ran the script relays a non-zero exit to Nat at once; there is no pager.
 
-| Code | Meaning                                                                                                                                                                              | Service after the exit                                                                       |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| 0    | Updated (or repair run), smoke test passed                                                                                                                                           | running the new code                                                                         |
-| 2    | Refused before anything changed (preflight, settings, lock, first-run dump, rolled-back commit, repair run with held migrations; for the rollback, a held migration already applied) | untouched                                                                                    |
-| 3    | Not a fast forward, the fetch failed, or the fast-forward to the pinned SHA failed                                                                                                   | running the old code                                                                         |
-| 4    | Backup failed, or Postgres changed across the stop                                                                                                                                   | running the old code, restarted without a fresh backup (the summary names the previous dump) |
-| 5    | Install or generate failed on the new code; rolled back to the old code, which passed                                                                                                | running the old code                                                                         |
-| 6    | A port is still held after the stop                                                                                                                                                  | **down**                                                                                     |
-| 7    | Running, but a smoke check failed                                                                                                                                                    | running, **degraded**                                                                        |
-| 8    | The unit failed to start, or stopped during the smoke test                                                                                                                           | **down**                                                                                     |
-| 9    | `node_modules` may not match the code (install failed on the old code too, or the run was interrupted during install)                                                                | **down**, on purpose                                                                         |
-| 10   | The run stopped the unit and failed before its dump, and a start would apply a held deferred migration with no dump from this run                                                    | **down**, on purpose                                                                         |
+| Code | Meaning                                                                                                                                                                                                               | Service after the exit                                                                       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 0    | Updated (or repair run), smoke test passed                                                                                                                                                                            | running the new code                                                                         |
+| 2    | Refused before anything changed (preflight, settings, lock, first-run dump, rolled-back commit, repair run with held migrations; for the rollback, a held migration already applied, before the stop or while it ran) | untouched (applied while the rollback ran: restarted on the unchanged tree)                  |
+| 3    | Not a fast forward, the fetch failed, or the fast-forward to the pinned SHA failed                                                                                                                                    | running the old code                                                                         |
+| 4    | Backup failed, or Postgres changed across the stop                                                                                                                                                                    | running the old code, restarted without a fresh backup (the summary names the previous dump) |
+| 5    | Install or generate failed on the new code; rolled back to the old code, which passed                                                                                                                                 | running the old code                                                                         |
+| 6    | A port is still held after the stop                                                                                                                                                                                   | **down**                                                                                     |
+| 7    | Running, but a smoke check failed                                                                                                                                                                                     | running, **degraded**                                                                        |
+| 8    | The unit failed to start, or stopped during the smoke test                                                                                                                                                            | **down**                                                                                     |
+| 9    | `node_modules` may not match the code (install failed on the old code too, the run was interrupted during install, or the fast-forward failed in the run after such an interruption)                                  | **down**, on purpose                                                                         |
+| 10   | The run stopped the unit and failed before its dump, and a start would apply a held deferred migration with no dump from this run                                                                                     | **down**, on purpose                                                                         |
+
+If the unit was not running when the run started, a failure after the stop leaves it down: exits
+2, 3 and 4 then also end with `RAKAZO IS DOWN:` and write `down-since`.
 
 ## Rollback (code only)
 
@@ -163,6 +166,9 @@ Read the `RAKAZO IS DOWN:` line; `~/.local/state/rakazo-update/down-since` recor
   `rollback-vm.sh` again.
 - **Exit 10:** fix whatever broke the backup (the run log says), then run `update-vm.sh` again: it
   dumps before it starts.
+- **Exit 2, 3 or 4 with `RAKAZO IS DOWN:`:** the unit was not running when the run started, and
+  the run failed after its stop and before its start. Fix what the message names, then run the
+  script again; it starts the unit.
 - A repair run (`origin/main` unchanged) is refused while held deferred migrations are due. Either
   run `update-vm.sh --apply-deferred` (start on the current code and apply them) or
   `rollback-vm.sh`.
@@ -252,3 +258,11 @@ fails, the import really is broken at that commit.
   no side effects, and then nothing fails. Restore the file afterwards.
 - **T5** (test lane, a scratch LXD VM that matches P2, never the live VM): plan section 11.2. It
   must pass before the first live run (P4).
+
+## Plan follow-ups
+
+Where the scripts are stricter than the wording of `docs/plans/self-host-vm-update.md`:
+
+- Step 6: when the run continues after a cut-off run (the `deps-untrusted` mark was already there)
+  and the fast-forward fails, the mark stays and the run exits 9 without a start. The plan clears
+  the mark when `HEAD` is back on `OLD`, but `node_modules` is then whatever the cut-off run left.
