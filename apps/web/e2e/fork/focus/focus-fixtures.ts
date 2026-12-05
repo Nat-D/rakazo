@@ -170,6 +170,27 @@ export async function box(locator: Locator) {
   return measured;
 }
 
+/**
+ * Waits for the CSS transitions and animations on the element and every ancestor (the drawer
+ * slide, the rail width) to finish, so later measurements see the final layout. Endless
+ * animations, such as spinners, are skipped.
+ */
+export async function settle(locator: Locator) {
+  await locator.evaluate(async (element) => {
+    for (;;) {
+      const running: Animation[] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        for (const animation of node.getAnimations()) {
+          const end = animation.effect?.getComputedTiming().endTime;
+          if (animation.playState === "running" && end !== Infinity) running.push(animation);
+        }
+      }
+      if (running.length === 0) return;
+      await Promise.all(running.map((animation) => animation.finished.catch(() => undefined)));
+    }
+  });
+}
+
 /** The goal rows in the order the board shows them. */
 export async function rowStatuses(page: Page) {
   return page

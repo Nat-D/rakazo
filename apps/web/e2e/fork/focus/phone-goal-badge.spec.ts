@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { captureScreenshot, rpc } from "../../helpers/helpers";
-import { badge, box, mockGoals, setUpBots, tile } from "./focus-fixtures";
+import { badge, box, mockGoals, settle, setUpBots, tile } from "./focus-fixtures";
 
 // Fork only: the goal badge on the phone rail (docs/plans/focus-board.md, PR 2).
 test.skip(({ browserName }) => browserName !== "chromium", "isMobile needs Chromium");
@@ -19,6 +19,7 @@ test("the badge sits on the rail avatar, opens the bot's goals, and leaves the t
   await expect(page.getByTestId("bots-sidebar")).toHaveCSS("width", "72px");
 
   const research = tile(page, bots.research);
+  await settle(research);
   const avatar = await box(research.locator("span.relative").first());
   const mark = await box(badge(page, bots.research));
   expect(mark.x + mark.width / 2).toBeLessThan(avatar.x + avatar.width / 2);
@@ -62,6 +63,8 @@ test("with the rail off the Focus button sits beside Activity in the drawer and 
   const focus = shown(page, "[data-fork-focus-button]");
   const activity = shown(page, "[data-activity-mode]");
   await expect(focus).toHaveCount(1);
+  // Let the drawer finish sliding in before measuring.
+  await settle(focus);
   await expect(focus).toHaveAccessibleName("Focus");
   const focusBox = await box(focus);
   const activityBox = await box(activity);
@@ -93,7 +96,7 @@ test("with the rail off the Focus button sits beside Activity in the drawer and 
 
   // The footer menu no longer lists Focus.
   await page.getByTestId("user-menu-trigger").click();
-  await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await expect(page.locator("[data-fork-focus-menu-item]")).toHaveCount(0);
 
   // A fresh load, so closing the menu cannot take the drawer with it.
@@ -134,6 +137,8 @@ test("with the rail on the Focus button sits in the rail and its sheet closes, f
 
   const focus = shown(page, "[data-fork-focus-button]");
   await expect(focus).toHaveCount(1);
+  // Let the rail's width transition finish before measuring.
+  await settle(focus);
   const railBox = await box(rail);
   const focusBox = await box(focus);
   // The mini header has no Activity; its rail neighbours are the toggle and Create.
