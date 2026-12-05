@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { captureScreenshot, rpc } from "../../helpers/helpers";
 import {
@@ -12,6 +13,8 @@ import {
 
 // Fork only: the Focus board page and the desktop badge (docs/plans/focus-board.md, PR 2).
 test.use({ viewport: { width: 1400, height: 900 } });
+
+const chip = (page: Page, botId: string) => page.locator(`main [data-focus-bot-chip="${botId}"]`);
 
 test("the board lists goals worst first under their bots, with chips and pauses", async ({
   page,
@@ -69,7 +72,7 @@ test("the board lists goals worst first under their bots, with chips and pauses"
   await expect.poll(() => pauses).toEqual([{ itemId: "Ship the billing export", paused: true }]);
 });
 
-test("the badge sits on the avatar in the list and the mini rail, and opens the board from the list", async ({
+test("the badge sits on the avatar in the list and the mini rail, the rail's Focus opens a sheet, and the list badge opens the board", async ({
   page,
 }, testInfo) => {
   const bots = await setUpBots(page, "badge");
@@ -102,19 +105,36 @@ test("the badge sits on the avatar in the list and the mini rail, and opens the 
   await page.mouse.click(mark.x + mark.width / 2, mark.y + mark.height / 2);
   await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
 
-  // In the list the badge is still a button that opens the board on that bot.
+  // With the mini rail on, Focus opens as a sheet at any width (Nat, 5 Dec 2026).
+  await page.locator("[data-fork-focus-button]").click();
+  const focusSheet = page.getByRole("dialog", { name: "Focus" });
+  await expect(focusSheet.locator("[data-goal-row]")).toHaveCount(5);
+  await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
+  await page.keyboard.press("Escape");
+  await expect(focusSheet).toBeHidden();
+
+  // In the list the badge is still a button; with the full sidebar it opens the board on that bot.
   await page.getByTestId("restore-bots-sidebar").click();
   await badge(page, bots.research).click();
   await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.research}$`));
   await expect.poll(() => rowStatuses(page)).toEqual([["Fix the flaky import test", "stalled"]]);
-  await page.getByRole("button", { name: "Show all bots" }).click();
+  // The bot chips follow ?bot=, and All clears it.
+  await expect(chip(page, bots.research)).toHaveAttribute("aria-pressed", "true");
+  await chip(page, "all").click();
+  await expect(page).toHaveURL(/\/app\/focus$/);
   await expect(page.locator("main [data-goal-row]:visible")).toHaveCount(5);
+  await chip(page, bots.chief).click();
+  await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.chief}$`));
+  await expect(page.locator("main [data-goal-row]:visible")).toHaveCount(4);
+  await expect(chip(page, bots.chief)).toHaveAttribute("data-focus-bot-chip-status", "needs_you");
 });
 
 test.describe("at 768 px", () => {
   test.use({ viewport: { width: 768, height: 900 } });
 
-  test("the mini rail keeps the Focus button and the badge as a mark", async ({ page }) => {
+  test("the mini rail keeps the Focus button, which opens a sheet, and the badge as a mark", async ({
+    page,
+  }) => {
     const bots = await setUpBots(page, "768");
     await mockGoals(page, bots);
     await page.goto(`/app/${bots.chief}`);
@@ -125,9 +145,10 @@ test.describe("at 768 px", () => {
     const mark = await box(badge(page, bots.research));
     await page.mouse.click(mark.x + mark.width / 2, mark.y + mark.height / 2);
     await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
-    // Goals stay one click away on the Focus button.
+    // Goals stay one click away on the Focus button, as a sheet while the rail is minimized.
     await page.locator("[data-fork-focus-button]").click();
-    await expect(page).toHaveURL(/\/app\/focus$/);
+    await expect(page.getByRole("dialog", { name: "Focus" })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
   });
 });
 

@@ -367,8 +367,9 @@ so upstream barrels (`packages/core/src/index.ts` and the others) stay untouched
 - **UI is slotted.** `apps/web/src/fork/fork-slots.tsx` exports a few components. Each renders `null`
   when the switch is off. Upstream renders each one once, where the fork UI belongs:
   - `ForkRosterTileBadge` (the roster tile badge slot);
-  - `ForkSidebarHeaderSlot` (the Focus button next to Activity);
-  - `ForkPhoneMenuSlot` (the phone footer menu entry, next to Board);
+  - `ForkSidebarHeaderSlot` (the Focus button next to Activity, and the host of the phone Focus sheet);
+  - `ForkPhoneMenuSlot` (formerly the phone footer menu entry; now renders nothing, see "Entry
+    points");
   - `forkAppRailRoutes()` (the `/app/focus` route).
 - **Server background work is registered, not inlined.** One fork housekeeping entry, one fork job type
   and one run-ended call (PR 4), each delegating to fork modules.
@@ -446,7 +447,7 @@ Sizes count changed lines, including the import. Every hook carries a `// fork: 
 | `apps/web/src/lib/query/space-changes.ts:31,36`               | a `goals` entry, and `["goals","list"]`, `["goals","summary"]` added to the `runs` and `routines` entries | 3    | the mapping is one table; this avoids server hooks in every run and routine writer |
 | `apps/web/src/App.tsx:463-471`                                | `{forkAppRailRoutes()}` inside the `AppRailLayout` route                                                  | 2    | routes are declared in one tree                                                    |
 | `apps/web/src/pages/shell/sidebar/sidebar-header.tsx:114`     | `<ForkSidebarHeaderSlot mini={mini} />` beside Activity, outside the `mini ? null` branch                 | 2    | no header action slot                                                              |
-| `apps/web/src/pages/shell/sidebar/sidebar-footer.tsx:235-246` | `<ForkPhoneMenuSlot />` after Board                                                                       | 2    | no menu slot                                                                       |
+| `apps/web/src/pages/shell/sidebar/sidebar-footer.tsx:235-246` | `<ForkPhoneMenuSlot />` after Board (renders nothing since 5 Dec 2026, kept so the hook stays put)        | 2    | no menu slot                                                                       |
 | `apps/web/src/pages/shell/sidebar/sidebar-roster.tsx:411-433` | `<ForkRosterTileBadge botId mini />` once in the tile layout and once in the list layout                  | 3    | no tile decoration slot; the badge must sit on the avatar                          |
 
 **PR 3. Hub ingest**
@@ -902,7 +903,44 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
 - **Entry points.**
   - A target icon button "Focus" from `ForkSidebarHeaderSlot`, next to Activity. It shows in the mini
     rail too, because it is a page, not a sidebar mode.
-  - The Focus entry from `ForkPhoneMenuSlot` in the phone footer menu, next to Board.
+  - **Phone entry point (Nat's decisions, 5 Dec 2026).**
+    - Focus behaves the same on small and large screens. The header button shows at every width,
+      sized and placed like Activity beside it: in the phone drawer header (rail off) and in the
+      phone "Minimize bots" rail (rail on). The phone footer menu has no Focus entry, as desktop has
+      none. `ForkPhoneMenuSlot` stays exported and rendered by upstream's one-line hook, but returns
+      `null`, so the upstream file is unchanged. (Revision 2 hid the button below `md` and listed
+      Focus in the phone footer menu, next to Board.)
+    - **The rule (Nat, 5 Dec 2026, replacing a width-only rule):** Focus opens as a slide-up sheet
+      when the screen is below 768 px **or** the bots sidebar is the minimized rail (the roster's
+      `mini`, at any width). Only the full sidebar (list or tiles, not minimized) from 768 px up
+      opens the `/app/focus` page. Reason: a Galaxy Fold's inner screen is 768 px and up, and Nat
+      uses the minimized rail there. `useFocusOpensSheet()` (`fork/focus/focus-media.ts`, also
+      exported from `fork-slots.tsx`) is the one place this is decided; the header button, the goal
+      badge and the coming bot menu "Goals" item read it. The roster's `mini` comes from the
+      sidebar header, which already passes it to `ForkSidebarHeaderSlot`; the slot publishes it to
+      a fork store, so no upstream file changes. Each open request is decided once, so turning the
+      rail on or off with the sheet open leaves it open.
+    - The button opens the board as a bottom sheet (`fork/focus/focus-sheet.tsx`, like the goal
+      badge's sheet: `side="bottom"`, `max-h-[80vh]`, scrollable, title "Focus") instead of
+      navigating. On wide screens both sheets are centred and capped at `max-w-lg`, never edge to
+      edge. The sheet holds the board's rows for every bot, worst first, with the
+      same row actions, lazily loaded from `FocusPage.tsx` (`FocusSheetBoard`). An "Open full
+      board" link goes to `/app/focus`, keeping the picked bot. Anything in the sheet that
+      navigates (Open chat, a bot's name, Open full board) closes it, and Escape, the overlay and a
+      swipe down on its handle close it too. With the full sidebar from 768 px up the button opens
+      `/app/focus`, as before. Deep links to `/app/focus` work at every width.
+    - `openFocusSheet(botId?)` (exported from `focus-sheet.tsx` and `fork-slots.tsx`) opens the
+      sheet on a bot from anywhere in the shell, such as a future "Goals" item in a bot's
+      press-and-hold menu. With the full sidebar from 768 px up it opens `/app/focus?bot=<id>`
+      instead. It does nothing
+      while no Focus button is mounted (switch off).
+    - The page has no "Open full board" link: the sheet is the phone's quick look, the page the
+      full one.
+  - **Bot filter chips (Nat, 5 Dec 2026).** The page and the sheet show a row of chips at the top:
+    "All", then one per bot with goals (avatar, name and its worst status mark), worst first. The
+    row scrolls sideways on a phone. Picking a chip filters to that bot. On the page it reads and
+    writes `?bot=<id>`, so deep links and the desktop badge keep working; it replaces the "Show
+    all bots" button. In the sheet the filter is the sheet's own state, set by `openFocusSheet`.
 - **Header:**
   - counts per status;
   - the auto-nudge switch and its pause menu;
@@ -943,14 +981,16 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
   - **Mini rail: display-only (Nat, 5 Dec 2026).** In the phone "Minimize bots" rail and the 768 px+
     mini rail the badge is a status mark, not a control: a `span` with `pointer-events-none`, no hit
     area, `aria-hidden`, same position, colour and icon. A tap or click anywhere on the tile, the
-    badge's spot included, opens that bot's chat. Goals stay reachable from the Focus button and menu
-    item (`/app/focus`). `GoalBadge` tells the mini rail from the slot's existing layout values (a
-    centred 40 px avatar), so the upstream hook line is unchanged.
+    badge's spot included, opens that bot's chat. Goals stay reachable from the Focus button, which
+    opens the sheet while the rail is minimized. `GoalBadge` tells the mini rail from the slot's
+    existing layout values (a centred 40 px avatar), so the upstream hook line is unchanged.
   - In the list and tiles the badge has a 24 × 24 px hit area made with a pseudo-element. Tapping it
     on a phone opens a bottom `Sheet` listing that bot's goals: the same rows as the board, stacked,
     with the Nudge button.
   - Tapping anywhere else on the tile opens the chat, as today. Long-press keeps the context menu.
-  - On desktop, clicking the badge in the list or tiles opens `/app/focus?bot=<id>`.
+  - In the list and tiles the badge follows `useFocusOpensSheet()`: the sheet below 768 px, and
+    `/app/focus?bot=<id>` with the full sidebar from 768 px up. (With the minimized rail on, the
+    badge is the display-only mark above, and the Focus button opens the sheet at any width.)
 - **Code layout.** The badge is `apps/web/src/fork/focus/goal-badge.tsx`. `sidebar/` gains no file, and
   `phone-rail.tsx` is unchanged.
 
@@ -1213,9 +1253,25 @@ touches and why, copied from the tables above.
   - the badge is at the leading-bottom corner;
   - `data-roster-unread-dot` is still present and unchanged on an unread bot;
   - tapping the badge opens the goal sheet;
-  - tapping the tile still opens the chat.
-- **`focus-switch-off.spec.ts`:** with the switch off, no Focus button, no badge, `/app/focus` is not
-  routed.
+  - tapping the tile still opens the chat;
+  - with the rail off, the Focus button is in the drawer header beside Activity, the same size and
+    row, the header still fits, and the footer menu has no Focus entry. Tapping it opens the sheet
+    (the URL stays), with every bot's goals worst first, and "Open full board" opens `/app/focus`;
+  - with the rail on, the Focus button is in the rail, sized and aligned like the toggle and
+    Create. Escape, the overlay and a swipe down on the handle each close the sheet. A bot chip
+    filters it, Open chat goes to that bot and closes it, and "Open full board" keeps the bot.
+- **`focus-board.spec.ts`** at desktop width: with the full sidebar the button and the badge open
+  the page, and the bot chips follow and write `?bot=`. In the mini rail (1400 and 768 px wide) the
+  badge opens its Goals sheet and the button the Focus sheet.
+- **`focus-sheet-wide.spec.ts`** at 1280×900 and 880×1000 (Fold-like): with the mini rail the
+  button opens the sheet, centred and at most 512 px wide, with the bot chips; with the full
+  sidebar it opens `/app/focus`.
+- **Unit (`focus-sheet.test.tsx`):** chip filtering and `?bot=` sync on the page, the sheet below
+  768 px and with the mini rail at any width, `openFocusSheet` with a bot preselected, the page
+  with the full sidebar from 768 px up, the badge following the same rule, and an open sheet
+  staying open when the rail is turned off.
+- **`focus-switch-off.spec.ts`:** with the switch off, no Focus button (desktop or phone width), no
+  badge, `/app/focus` is not routed.
 - **Existing specs stay green unchanged:** `phone-sidebar-rail.spec.ts`, `sidebar-mini-resize.spec.ts`
   and `mobile-sidebar-swipe.spec.ts`.
 
@@ -1320,7 +1376,9 @@ touches and why, copied from the tables above.
   - (a) **Recommended:** read-time fallback only, display and status only, never gating the nudge.
   - (b) A one-time backfill into `hubTaskIds`. That is a data write on the live database.
 - **D13. Where the board lives.**
-  - (a) **Recommended:** the page `/app/focus`, opened from the sidebar header and the phone footer menu.
+  - (a) **Recommended:** the page `/app/focus`, opened from the sidebar header (Nat, 5 Dec 2026: no
+    phone footer menu entry; below 768 px or with the minimized rail the button opens the board in a
+    bottom sheet).
   - (b) A sidebar mode like Activity. No new page, but cramped for the row actions.
 - **D14. Overlap with daily check-ins.**
   - (a) **Recommended:** leave the strategic check-in unchanged for now.

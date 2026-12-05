@@ -21,7 +21,10 @@ test("with the switch off there is no Focus button, badge, menu entry or route",
   await expect(page.getByTestId("restore-bots-sidebar")).toBeVisible();
   await expect(page.locator("[data-fork-focus-button]")).toHaveCount(0);
 
+  // Phones get the same header button as desktop when the switch is on (rail on or off), so
+  // check there is none at phone width either.
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("[data-fork-focus-button]")).toHaveCount(0);
   await page.getByTestId("user-menu-trigger").click();
   await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
   await expect(page.locator("[data-fork-focus-menu-item]")).toHaveCount(0);

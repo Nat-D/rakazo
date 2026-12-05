@@ -5,7 +5,7 @@ import type { CSSProperties } from "react";
 import { Suspense, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
-import { useEventListener } from "../../lib/use-event-listener";
+import { useFocusOpensSheet } from "./focus-media";
 import { useBotGoalSummary } from "./focus-state";
 import { useGoalCopy } from "./goal-copy";
 
@@ -46,25 +46,19 @@ function cornerStyle({ centred, avatarSize, paddingTop }: RosterTileLayout): CSS
       };
 }
 
-function useDesktopWidth(): boolean {
-  const [query] = useState(() => window.matchMedia("(min-width: 768px)"));
-  const [desktop, setDesktop] = useState(query.matches);
-  useEventListener(query, "change", (event) => setDesktop(event.matches));
-  return desktop;
-}
-
 /**
  * A bot's worst goal status on its avatar, only when it is Needs you or Stalled (D9). In the list
- * and tiles it is its own control beside the tile's button: on a phone it opens the bot's goals in
- * a sheet, and on a desktop it opens the Focus board on that bot. In the mini rails it is a mark
- * only (Nat, 5 Dec 2026): a tap anywhere on the tile opens the chat, and goals stay on the Focus
- * board.
+ * and tiles it is its own control beside the tile's button: where Focus opens as a sheet
+ * (`useFocusOpensSheet`) it opens the bot's goals in a sheet, and with the full sidebar from
+ * 768 px up it opens the Focus board on that bot. In the mini rails it is a mark only (Nat,
+ * 5 Dec 2026): a tap anywhere on the tile opens the chat, and goals stay one tap away on the Focus
+ * button.
  */
 export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTileLayout }) {
   const { t } = useLingui();
   const copy = useGoalCopy();
   const summary = useBotGoalSummary(botId);
-  const desktop = useDesktopWidth();
+  const opensSheet = useFocusOpensSheet();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const worst = summary?.worst;
@@ -99,14 +93,17 @@ export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTile
         aria-label={label}
         title={label}
         style={cornerStyle(layout)}
-        onClick={() => (desktop ? navigate(`/app/focus?bot=${botId}`) : setOpen(true))}
+        onClick={() => (opensSheet ? setOpen(true) : navigate(`/app/focus?bot=${botId}`))}
         className={`absolute z-10 flex size-3.5 items-center justify-center rounded-full ring-2 ring-sidebar before:absolute before:-inset-[5px] before:content-[''] focus-visible:outline-none focus-visible:ring-ring ${colour}`}
       >
         {icon}
       </button>
       {open ? (
         <Sheet open onOpenChange={setOpen}>
-          <SheetContent side="bottom" className="max-h-[80vh] overflow-auto pb-4">
+          <SheetContent
+            side="bottom"
+            className="mx-auto max-h-[80vh] w-full max-w-lg overflow-auto pb-4 sm:border-x"
+          >
             <SheetHeader>
               <SheetTitle>{t`Goals`}</SheetTitle>
             </SheetHeader>

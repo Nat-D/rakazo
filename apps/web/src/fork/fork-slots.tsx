@@ -9,6 +9,8 @@ import { CallLayout } from "../components/call/CallLayout";
 import { IconTooltip } from "../components/IconTooltip";
 import { PageLoading } from "../components/PageLoading";
 import { lazyComponent } from "../lib/platform/preload-recovery";
+import { useFocusOpensSheet, usePublishRosterMini } from "./focus/focus-media";
+import { FOCUS_PATH, FocusSheetHost, openFocusSheet } from "./focus/focus-sheet";
 import { useFocusEnabledSnapshot, useGoalsSummary } from "./focus/focus-state";
 import type { RosterTileLayout } from "./focus/goal-badge";
 import { GoalBadge } from "./focus/goal-badge";
@@ -22,7 +24,8 @@ const FocusPage = lazyComponent(() =>
   import("./focus/FocusPage").then((module) => module.FocusPage),
 );
 
-export const FOCUS_PATH = "/app/focus";
+export { useFocusOpensSheet } from "./focus/focus-media";
+export { FOCUS_PATH, openFocusSheet } from "./focus/focus-sheet";
 
 /**
  * Renders a slot only inside the app's router and query client. Upstream renders some of these
@@ -34,7 +37,11 @@ function InApp({ children }: { children: ReactNode }) {
   return routed && client ? children : null;
 }
 
-/** The Focus button beside Activity in the sidebar header, in the desktop mini rail too. */
+/**
+ * The Focus button beside Activity in the sidebar header, at every width and in the mini rail
+ * (desktop and phone) too. It opens the board sheet below 768 px or with the mini rail, else the
+ * page (`useFocusOpensSheet`), and publishes the roster's `mini` for that rule.
+ */
 export function ForkSidebarHeaderSlot({ mini = false }: { mini?: boolean }) {
   return (
     <InApp>
@@ -46,54 +53,35 @@ export function ForkSidebarHeaderSlot({ mini = false }: { mini?: boolean }) {
 function FocusHeaderButton({ mini }: { mini: boolean }) {
   const { t } = useLingui();
   const navigate = useNavigate();
+  const opensSheet = useFocusOpensSheet();
+  usePublishRosterMini(mini);
   const { enabled } = useGoalsSummary();
   if (!enabled) return null;
   return (
-    <IconTooltip label={t`Focus`} side={mini ? "inline-end" : undefined}>
-      <Button
-        variant={mini ? "ghost" : "floating"}
-        size="icon"
-        aria-label={t`Focus`}
-        data-fork-focus-button
-        onClick={() => navigate(FOCUS_PATH)}
-        // The phone opens the board from the footer menu instead.
-        className={`app-no-drag hidden md:inline-flex ${mini ? "size-12 rounded-xl text-muted-foreground" : ""}`}
-      >
-        <Target className="size-4" strokeWidth={1.75} aria-hidden="true" />
-      </Button>
-    </IconTooltip>
+    <>
+      <FocusSheetHost />
+      <IconTooltip label={t`Focus`} side={mini ? "inline-end" : undefined}>
+        <Button
+          variant={mini ? "ghost" : "floating"}
+          size="icon"
+          aria-label={t`Focus`}
+          data-fork-focus-button
+          onClick={() => (opensSheet ? openFocusSheet() : navigate(FOCUS_PATH))}
+          className={`app-no-drag ${mini ? "size-12 rounded-xl text-muted-foreground" : ""}`}
+        >
+          <Target className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </IconTooltip>
+    </>
   );
 }
 
-/** The Focus entry in the phone footer menu, next to Board. */
-export function ForkPhoneMenuSlot({ onOpen }: { onOpen: () => void }) {
-  return (
-    <InApp>
-      <FocusMenuItem onOpen={onOpen} />
-    </InApp>
-  );
-}
-
-function FocusMenuItem({ onOpen }: { onOpen: () => void }) {
-  const { t } = useLingui();
-  const navigate = useNavigate();
-  const { enabled } = useGoalsSummary();
-  if (!enabled) return null;
-  return (
-    <Button
-      variant="ghost"
-      size="lg"
-      className="w-full justify-start gap-2.5 font-normal md:hidden"
-      data-fork-focus-menu-item
-      onClick={() => {
-        onOpen();
-        navigate(FOCUS_PATH);
-      }}
-    >
-      <Target className="text-muted-foreground" strokeWidth={1.75} />
-      {t`Focus`}
-    </Button>
-  );
+/**
+ * Formerly the Focus entry in the phone footer menu. The header button now shows on phones too, so
+ * this renders nothing; it stays exported only because upstream's footer keeps its one-line hook.
+ */
+export function ForkPhoneMenuSlot(_props: { onOpen: () => void }) {
+  return null;
 }
 
 /** The goal badge on a bot's roster tile, beside (not inside) the tile's own button. */
