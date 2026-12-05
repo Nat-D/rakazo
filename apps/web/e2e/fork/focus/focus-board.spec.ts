@@ -23,7 +23,7 @@ test("the board lists goals worst first under their bots, with chips and pauses"
   await expect(page).toHaveURL(/\/app\/focus$/);
   await expect(page.getByRole("heading", { name: "Focus", exact: true })).toBeVisible();
 
-  expect(await rowStatuses(page)).toEqual([
+  await expect.poll(() => rowStatuses(page)).toEqual([
     ["Answer the vendor question", "needs_you"],
     ["Ship the billing export", "stalled"],
     ["Draft the weekly report", "waiting"],
@@ -97,7 +97,7 @@ test("the badge sits on the avatar in the list and the mini rail, and opens the 
 
   await badge(page, bots.research).click();
   await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.research}$`));
-  expect(await rowStatuses(page)).toEqual([["Fix the flaky import test", "stalled"]]);
+  await expect.poll(() => rowStatuses(page)).toEqual([["Fix the flaky import test", "stalled"]]);
   await page.getByRole("button", { name: "Show all bots" }).click();
   await expect(page.locator("main [data-goal-row]:visible")).toHaveCount(5);
 });
