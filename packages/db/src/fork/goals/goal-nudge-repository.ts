@@ -317,10 +317,15 @@ function sendInTransaction(
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM threads WHERE id = ${input.threadId} FOR UPDATE`;
     if (!(await input.recheck(tx))) return null;
-    const sent = await tx.forkGoalNudge.count({
-      where: { itemId: input.itemId, outcome: "sent" },
+    // The goal's own send counter, not a count of nudge records: records are pruned, the counter
+    // never goes down, so a nonce is never reused. Two sends that read the same value are the
+    // same logical send, and the nonce lets only one of them through.
+    const link = await tx.forkGoalLink.findUnique({
+      where: { itemId: input.itemId },
+      select: { nudgeSeq: true },
     });
-    const nonce = `${GOAL_NUDGE_NONCE_PREFIX}:${input.itemId}:${sent}`;
+    const nudgeSeq = link?.nudgeSeq ?? 0;
+    const nonce = `${GOAL_NUDGE_NONCE_PREFIX}:${input.itemId}:${nudgeSeq}`;
     const existing = await tx.run.findUnique({
       where: { spaceId_clientNonce: { spaceId: input.spaceId, clientNonce: nonce } },
       select: { id: true },
@@ -373,8 +378,9 @@ function sendInTransaction(
         spaceId: input.spaceId,
         botId: input.botId,
         lastRunId: run.id,
+        nudgeSeq: nudgeSeq + 1,
       },
-      update: { lastRunId: run.id },
+      update: { lastRunId: run.id, nudgeSeq: nudgeSeq + 1 },
     });
     const nudge = await tx.forkGoalNudge.create({
       data: {

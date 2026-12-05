@@ -3566,6 +3566,9 @@ model ForkGoalLink {
   officeTaskId  String?
   officeTaskUrl String?
   nudgePaused   Boolean  @default(false)
+  /// How many nudges were ever sent for the item. Never decreases, so nudge nonces built from it
+  /// stay unique after old nudge records are pruned.
+  nudgeSeq      Int      @default(0)
   /// The run that last added or updated the item through a tool.
   lastRunId     String?
   updatedAt     DateTime @updatedAt

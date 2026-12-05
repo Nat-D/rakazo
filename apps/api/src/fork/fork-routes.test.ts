@@ -1,5 +1,6 @@
 import { call, implement, os } from "@orpc/server";
 import { appContract } from "@rakazo/contracts";
+import type { PrismaClient } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterContext } from "../routes/context.js";
 import { forkRoutes, forkWrapMemoryRoutes } from "./fork-routes.js";
@@ -43,11 +44,19 @@ describe("forkWrapMemoryRoutes", () => {
     expect(events.publishSpaceChange).toHaveBeenCalledWith("s", "goals");
   });
 
+  function ownerWithAutoNudge(autoNudge: boolean) {
+    return {
+      bot: { findUnique: vi.fn(async () => ({ userId: "owner" })) },
+      forkGoalUserSettings: { findUnique: vi.fn(async () => ({ autoNudge })) },
+    } as unknown as PrismaClient;
+  }
+
   it("moves the item's bot's nudge check after a scratchpad write", async () => {
     const { routes, handler } = memoryRoutes();
     handler.mockResolvedValueOnce({ botId: "b" } as never);
     const jobs = { enqueue: vi.fn(async () => undefined) };
-    const wrapped = forkWrapMemoryRoutes(routes, { deps: { jobs } }, ON);
+    const prisma = ownerWithAutoNudge(true);
+    const wrapped = forkWrapMemoryRoutes(routes, { deps: { jobs, prisma } }, ON);
     await call(wrapped.scratchpad.update, undefined, { context: { actor: { spaceId: "s" } } });
     expect(jobs.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -56,6 +65,19 @@ describe("forkWrapMemoryRoutes", () => {
         replaceKey: "fork.goal-nudge-check:b",
       }),
     );
+  });
+
+  it("schedules no nudge check after a write while the bot owner's auto-nudge is off", async () => {
+    const { routes, handler } = memoryRoutes();
+    handler.mockResolvedValueOnce({ botId: "b" } as never);
+    const jobs = { enqueue: vi.fn(async () => undefined) };
+    const wrapped = forkWrapMemoryRoutes(
+      routes,
+      { deps: { jobs, prisma: ownerWithAutoNudge(false) } },
+      ON,
+    );
+    await call(wrapped.scratchpad.update, undefined, { context: { actor: { spaceId: "s" } } });
+    expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 });
 

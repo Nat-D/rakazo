@@ -1,5 +1,6 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import {
+  afterGoalsWritten,
   goalsChanged,
   nudgeGoalByHand,
   rescheduleOwnerGoalNudges,
@@ -7,7 +8,8 @@ import {
 } from "@rakazo/adapters/fork";
 import { ClientError } from "@rakazo/core";
 import { dailyCapUntil } from "@rakazo/core/fork";
-import type { ThreadEvents } from "@rakazo/db";
+import type { PrismaClient, ThreadEvents } from "@rakazo/db";
+import { runAsSystem } from "@rakazo/db";
 import type { ReadHubStatuses } from "@rakazo/db/fork";
 import {
   nudgeSettingsOutput,
@@ -29,6 +31,7 @@ import { readForkEnv } from "./fork-env.js";
 type Env = Readonly<Record<string, string | undefined>>;
 type Events = Pick<ThreadEvents, "publishSpaceChange"> | undefined;
 type Jobs = Pick<JobPublisher, "enqueue"> | undefined;
+type WriteDeps = { events?: Events; jobs?: Jobs; prisma?: PrismaClient };
 type ActorContext = { context: { actor: { spaceId: string } } };
 type Middleware = (
   options: ActorContext & { next: () => Promise<unknown> },
@@ -46,16 +49,19 @@ function botOfResult(result: unknown): string | undefined {
 
 /**
  * After a scratchpad write from the app succeeds, the goals it shows have changed, and so may the
- * bot's next nudge time.
+ * bot's next nudge time when its owner has auto-nudge on.
  */
 const signalGoalsChanged =
-  (events: Events, jobs: Jobs): Middleware =>
+  ({ events, jobs, prisma }: WriteDeps, env: Env): Middleware =>
   async ({ context, next }) => {
     const result = await next();
     goalsChanged(events, context.actor.spaceId);
     const botId = botOfResult(result);
-    if (jobs && botId)
-      await bestEffort("fork.goal_nudge_reschedule", scheduleGoalNudgeChecks(jobs, [botId]));
+    if (jobs && prisma && botId)
+      await bestEffort(
+        "fork.goal_nudge_reschedule",
+        afterGoalsWritten({ prisma, jobs, env }, botId),
+      );
     return result;
   };
 
@@ -65,12 +71,12 @@ const signalGoalsChanged =
  */
 export function forkWrapMemoryRoutes<T extends { scratchpad: object }>(
   routes: T,
-  deps: { deps: { events?: Events; jobs?: Jobs } },
+  deps: { deps: WriteDeps },
   env: Env = process.env,
 ): T {
   if (!readForkEnv(env).focusBoard) return routes;
   const scratchpad = routes.scratchpad as ScratchpadWrites;
-  const signal = signalGoalsChanged(deps.deps.events, deps.deps.jobs);
+  const signal = signalGoalsChanged(deps.deps, env);
   return {
     ...routes,
     scratchpad: {
@@ -202,7 +208,11 @@ export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env
     const now = new Date();
     const [settings, records, pausedBotIds] = await Promise.all([
       readNudgeAccountSettings(deps.prisma, actor.userId),
-      readAccountNudgeRecords(deps.prisma, actor.userId, now),
+      // The cap counts the person's nudges in every Space, as the job does; only their own rows
+      // are read, and only the time the cap lifts leaves this function.
+      runAsSystem("fork nudge daily cap", () =>
+        readAccountNudgeRecords(deps.prisma, actor.userId, now),
+      ),
       readPausedNudgeBots(deps.prisma, actor.spaceId),
     ]);
     return nudgeSettingsOutput(settings, { capUntil: dailyCapUntil(records, now), pausedBotIds });

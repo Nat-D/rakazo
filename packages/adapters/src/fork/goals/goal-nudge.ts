@@ -243,6 +243,16 @@ export async function afterGoalRunEnded(
   await scheduleGoalNudgeChecks(deps.jobs, [run.botId]);
 }
 
+/** After a person changed a bot's goals in the app: check them again if its owner has auto-nudge on. */
+export async function afterGoalsWritten(
+  deps: Pick<GoalNudgeDeps, "prisma" | "jobs" | "env">,
+  botId: string,
+): Promise<void> {
+  if (!enabled(deps)) return;
+  const bot = await deps.prisma.bot.findUnique({ where: { id: botId }, select: { userId: true } });
+  if (bot) await afterGoalRunEnded(deps, { botId, userId: bot.userId });
+}
+
 /** Reschedules the checks of every bot with goals in these Spaces, after their hub status moved. */
 export async function rescheduleGoalNudgesInSpaces(
   deps: Pick<GoalNudgeDeps, "prisma" | "jobs" | "env">,
