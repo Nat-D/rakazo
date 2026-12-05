@@ -367,7 +367,8 @@ so upstream barrels (`packages/core/src/index.ts` and the others) stay untouched
   when the switch is off. Upstream renders each one once, where the fork UI belongs:
   - `ForkRosterTileBadge` (the roster tile badge slot);
   - `ForkSidebarHeaderSlot` (the Focus button next to Activity);
-  - `ForkPhoneMenuSlot` (the phone footer menu entry, next to Board);
+  - `ForkPhoneMenuSlot` (formerly the phone footer menu entry; now renders nothing, see "Entry
+    points");
   - `forkAppRailRoutes()` (the `/app/focus` route).
 - **Server background work is registered, not inlined.** One fork housekeeping entry, one fork job type
   and one run-ended call (PR 4), each delegating to fork modules.
@@ -445,7 +446,7 @@ Sizes count changed lines, including the import. Every hook carries a `// fork: 
 | `apps/web/src/lib/query/space-changes.ts:31,36` | a `goals` entry, and `["goals","list"]`, `["goals","summary"]` added to the `runs` and `routines` entries | 3 | the mapping is one table; this avoids server hooks in every run and routine writer |
 | `apps/web/src/App.tsx:463-471` | `{forkAppRailRoutes()}` inside the `AppRailLayout` route | 2 | routes are declared in one tree |
 | `apps/web/src/pages/shell/sidebar/sidebar-header.tsx:114` | `<ForkSidebarHeaderSlot mini={mini} />` beside Activity, outside the `mini ? null` branch | 2 | no header action slot |
-| `apps/web/src/pages/shell/sidebar/sidebar-footer.tsx:235-246` | `<ForkPhoneMenuSlot />` after Board | 2 | no menu slot |
+| `apps/web/src/pages/shell/sidebar/sidebar-footer.tsx:235-246` | `<ForkPhoneMenuSlot />` after Board (renders nothing since 5 Dec 2026, kept so the hook stays put) | 2 | no menu slot |
 | `apps/web/src/pages/shell/sidebar/sidebar-roster.tsx:411-433` | `<ForkRosterTileBadge botId mini />` once in the tile layout and once in the list layout | 3 | no tile decoration slot; the badge must sit on the avatar |
 
 **PR 3. Hub ingest**
@@ -855,7 +856,12 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
 - **Entry points.**
   - A target icon button "Focus" from `ForkSidebarHeaderSlot`, next to Activity. It shows in the mini
     rail too, because it is a page, not a sidebar mode.
-  - The Focus entry from `ForkPhoneMenuSlot` in the phone footer menu, next to Board.
+  - **Phone entry point (Nat's decision, 5 Dec 2026): Focus behaves the same on small and large
+    screens.** The header button shows at every width, sized and placed like Activity beside it: in
+    the phone drawer header (rail off) and in the phone "Minimize bots" rail (rail on). The phone
+    footer menu has no Focus entry, as desktop has none. `ForkPhoneMenuSlot` stays exported and
+    rendered by upstream's one-line hook, but returns `null`, so the upstream file is unchanged.
+    (Revision 2 hid the button below `md` and listed Focus in the phone footer menu, next to Board.)
 - **Header:**
   - counts per status;
   - the auto-nudge switch and its pause menu;
@@ -1155,9 +1161,13 @@ touches and why, copied from the tables above.
   - the badge is at the leading-bottom corner;
   - `data-roster-unread-dot` is still present and unchanged on an unread bot;
   - tapping the badge opens the goal sheet;
-  - tapping the tile still opens the chat.
-- **`focus-switch-off.spec.ts`:** with the switch off, no Focus button, no badge, `/app/focus` is not
-  routed.
+  - tapping the tile still opens the chat;
+  - with the rail off, the Focus button is in the drawer header beside Activity, the same size and
+    row, the header still fits, the footer menu has no Focus entry, and tapping it opens `/app/focus`;
+  - with the rail on, the Focus button is in the rail, sized and aligned like the toggle and Create,
+    and tapping it opens `/app/focus`.
+- **`focus-switch-off.spec.ts`:** with the switch off, no Focus button (desktop or phone width), no
+  badge, `/app/focus` is not routed.
 - **Existing specs stay green unchanged:** `phone-sidebar-rail.spec.ts`, `sidebar-mini-resize.spec.ts`
   and `mobile-sidebar-swipe.spec.ts`.
 
@@ -1262,7 +1272,8 @@ touches and why, copied from the tables above.
   - (a) **Recommended:** read-time fallback only, display and status only, never gating the nudge.
   - (b) A one-time backfill into `hubTaskIds`. That is a data write on the live database.
 - **D13. Where the board lives.**
-  - (a) **Recommended:** the page `/app/focus`, opened from the sidebar header and the phone footer menu.
+  - (a) **Recommended:** the page `/app/focus`, opened from the sidebar header at every width (Nat,
+    5 Dec 2026: no phone footer menu entry).
   - (b) A sidebar mode like Activity. No new page, but cramped for the row actions.
 - **D14. Overlap with daily check-ins.**
   - (a) **Recommended:** leave the strategic check-in unchanged for now.

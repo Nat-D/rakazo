@@ -33,7 +33,7 @@ vi.mock("../components/IconTooltip", () => ({
   IconTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 
-import { ForkRosterTileBadge, ForkSidebarHeaderSlot } from "./fork-slots";
+import { ForkPhoneMenuSlot, ForkRosterTileBadge, ForkSidebarHeaderSlot } from "./fork-slots";
 
 const layout = { centred: true, avatarSize: 40, paddingTop: 4 };
 let host: HTMLDivElement;
@@ -90,6 +90,21 @@ it("renders nothing outside the app's router and query client", () => {
 it("shows the Focus button with the switch on", async () => {
   await render({ enabled: true, bots: [] }, <ForkSidebarHeaderSlot />);
   expect(host.querySelector("[data-fork-focus-button]")?.getAttribute("aria-label")).toBe("Focus");
+});
+
+it("shows the Focus button at every width, in the header and the mini rail", async () => {
+  for (const mini of [false, true]) {
+    await render({ enabled: true, bots: [] }, <ForkSidebarHeaderSlot mini={mini} />);
+    const button = host.querySelector("[data-fork-focus-button]");
+    expect(button).not.toBeNull();
+    expect(button?.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+    expect(button?.className).not.toMatch(/md:inline-flex/);
+  }
+});
+
+it("adds no Focus entry to the phone footer menu, even with the switch on", async () => {
+  await render({ enabled: true, bots: [] }, <ForkPhoneMenuSlot onOpen={() => {}} />);
+  expect(host.innerHTML).toBe("");
 });
 
 it("badges a bot only when its worst goal is Needs you or Stalled (D9)", async () => {
