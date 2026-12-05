@@ -35,7 +35,8 @@ vi.mock("../components/IconTooltip", () => ({
 
 import { ForkPhoneMenuSlot, ForkRosterTileBadge, ForkSidebarHeaderSlot } from "./fork-slots";
 
-const layout = { centred: true, avatarSize: 40, paddingTop: 4 };
+const layout = { centred: false, avatarSize: 38, paddingTop: 4 };
+const miniLayout = { centred: true, avatarSize: 40, paddingTop: 4 };
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
@@ -153,4 +154,36 @@ it("shows Needs you over Stalled", async () => {
   expect(host.querySelector("[data-goal-badge]")?.getAttribute("aria-label")).toBe(
     "1 goal needs you. Show goals",
   );
+});
+
+it("keeps the badge a button in the list and tiles", async () => {
+  const summary: GoalsSummaryOutput = {
+    enabled: true,
+    bots: [{ botId: "b1", marks: [{ status: "needs_you", lapsesAt: null }] }],
+  };
+  await render(summary, <ForkRosterTileBadge botId="b1" layout={layout} />);
+  expect(host.querySelector("button[data-goal-badge]")).not.toBeNull();
+  await render(
+    summary,
+    <ForkRosterTileBadge botId="b1" layout={{ centred: true, avatarSize: 56, paddingTop: 8 }} />,
+  );
+  expect(host.querySelector("button[data-goal-badge]")).not.toBeNull();
+});
+
+it("draws the badge as a mark only in the mini rail, so a tap reaches the tile (Nat, 5 Dec 2026)", async () => {
+  await render(
+    {
+      enabled: true,
+      bots: [{ botId: "b1", marks: [{ status: "needs_you", lapsesAt: null }] }],
+    },
+    <ForkRosterTileBadge botId="b1" layout={miniLayout} />,
+  );
+  const mark = host.querySelector("[data-goal-badge]");
+  expect(mark?.tagName).toBe("SPAN");
+  expect(mark?.getAttribute("data-goal-badge")).toBe("needs_you");
+  expect(mark?.getAttribute("aria-hidden")).toBe("true");
+  expect(mark?.className).toContain("pointer-events-none");
+  expect(mark?.className).not.toContain("before:");
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.querySelector("[tabindex]")).toBeNull();
 });

@@ -22,6 +22,16 @@ export type RosterTileLayout = {
 
 const MARK = 14;
 const OVERHANG = 2;
+/** The mini rails' avatar size (phone "Minimize bots" rail and the 768 px+ mini rail). */
+const MINI_AVATAR = 40;
+
+/**
+ * The mini rails are the only centred layout with a 40 px avatar (tiles use 56 px), so the slot's
+ * existing layout values say it without a new field on the upstream hook line.
+ */
+export function isMiniLayout({ centred, avatarSize }: RosterTileLayout): boolean {
+  return centred && avatarSize === MINI_AVATAR;
+}
 
 /** The avatar's leading-bottom corner. The trailing corners keep the error and unread dots. */
 function cornerStyle({ centred, avatarSize, paddingTop }: RosterTileLayout): CSSProperties {
@@ -37,10 +47,12 @@ function cornerStyle({ centred, avatarSize, paddingTop }: RosterTileLayout): CSS
 }
 
 /**
- * A bot's worst goal status on its avatar, only when it is Needs you or Stalled (D9). It is its
- * own control beside the tile's button. Where Focus opens as a sheet (`useFocusOpensSheet`) it
- * opens the bot's goals in a sheet; with the full sidebar from 768 px up it opens the Focus board
- * on that bot.
+ * A bot's worst goal status on its avatar, only when it is Needs you or Stalled (D9). In the list
+ * and tiles it is its own control beside the tile's button: where Focus opens as a sheet
+ * (`useFocusOpensSheet`) it opens the bot's goals in a sheet, and with the full sidebar from
+ * 768 px up it opens the Focus board on that bot. In the mini rails it is a mark only (Nat,
+ * 5 Dec 2026): a tap anywhere on the tile opens the chat, and goals stay one tap away on the Focus
+ * button.
  */
 export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTileLayout }) {
   const { t } = useLingui();
@@ -53,6 +65,25 @@ export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTile
   if (!summary || (worst !== "needs_you" && worst !== "stalled")) return null;
   const label = copy.badge(worst, summary.counts[worst]);
   const Icon = worst === "needs_you" ? Hand : Pause;
+  const colour =
+    worst === "needs_you" ? "bg-warning text-background" : "bg-muted-foreground text-background";
+  const icon = (
+    <Icon className="size-2.5" strokeWidth={2.5} fill="currentColor" aria-hidden="true" />
+  );
+  if (isMiniLayout(layout)) {
+    return (
+      <span
+        aria-hidden="true"
+        data-goal-badge={worst}
+        data-goal-badge-bot={botId}
+        data-goal-badge-mark=""
+        style={cornerStyle(layout)}
+        className={`pointer-events-none absolute z-10 flex size-3.5 items-center justify-center rounded-full ring-2 ring-sidebar ${colour}`}
+      >
+        {icon}
+      </span>
+    );
+  }
   return (
     <>
       <button
@@ -63,13 +94,9 @@ export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTile
         title={label}
         style={cornerStyle(layout)}
         onClick={() => (opensSheet ? setOpen(true) : navigate(`/app/focus?bot=${botId}`))}
-        className={`absolute z-10 flex size-3.5 items-center justify-center rounded-full ring-2 ring-sidebar before:absolute before:-inset-[5px] before:content-[''] focus-visible:outline-none focus-visible:ring-ring ${
-          worst === "needs_you"
-            ? "bg-warning text-background"
-            : "bg-muted-foreground text-background"
-        }`}
+        className={`absolute z-10 flex size-3.5 items-center justify-center rounded-full ring-2 ring-sidebar before:absolute before:-inset-[5px] before:content-[''] focus-visible:outline-none focus-visible:ring-ring ${colour}`}
       >
-        <Icon className="size-2.5" strokeWidth={2.5} fill="currentColor" aria-hidden="true" />
+        {icon}
       </button>
       {open ? (
         <Sheet open onOpenChange={setOpen}>

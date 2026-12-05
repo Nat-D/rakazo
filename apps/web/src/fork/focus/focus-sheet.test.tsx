@@ -229,7 +229,7 @@ it("leaves an open sheet open when the rail is turned off", async () => {
   expect(document.querySelector("[data-focus-sheet]")).not.toBeNull();
 });
 
-it("from 768 px up with the mini rail, the goal badge opens the bot's goals sheet", async () => {
+it("from 768 px up with the mini rail, the goal badge is a mark and the bot's goals open in the sheet", async () => {
   setWidth(true);
   rpcMock.goals.summary.mockResolvedValue({
     enabled: true,
@@ -243,8 +243,15 @@ it("from 768 px up with the mini rail, the goal badge opens the bot's goals shee
       <ForkRosterTileBadge botId="research" layout={layout} />
     </>,
   );
-  await click(document.querySelector("[data-goal-badge]"));
+  // Nat, 5 Dec 2026: the mini rail's badge is no control, so a tap reaches the tile's chat.
+  expect(document.querySelector("[data-goal-badge]")?.tagName).toBe("SPAN");
+  expect(document.querySelector("button[data-goal-badge]")).toBeNull();
+  act(() => {
+    expect(openFocusSheet("research")).toBe(true);
+  });
+  await settle();
   expect(location).toBe("/app/chief");
+  expect(pressed()).toEqual(["research"]);
   expect(rows()).toEqual(["Fix the test"]);
 });
 
