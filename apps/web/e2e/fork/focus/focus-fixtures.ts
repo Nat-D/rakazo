@@ -4,12 +4,24 @@ import { activeBotId, completeOnboarding, rpc, signup } from "../../helpers/help
 
 // Fork only: the Focus board (docs/plans/focus-board.md, PR 2).
 
+/** Playwright's errors for a fetch or route cut off because the page or context closed. */
+function isTeardownError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /Response has been disposed|Target page, context or browser has been closed/.test(message);
+}
+
 /** Skips the model and integration steps, as the phone rail spec does. */
 async function prepareOnboarding(page: Page) {
   await page.route("**/rpc/me", async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as { json: Record<string, unknown> };
-    await route.fulfill({ response, json: { json: { ...body.json, needsModel: false } } });
+    try {
+      const response = await route.fetch();
+      const body = (await response.json()) as { json: Record<string, unknown> };
+      await route.fulfill({ response, json: { json: { ...body.json, needsModel: false } } });
+    } catch (error) {
+      // A /rpc/me refetch still in flight when the test ends loses its response at teardown;
+      // there is no page left to answer, so only that case is ignored.
+      if (!isTeardownError(error)) throw error;
+    }
   });
   await page.route("**/rpc/integrationSetup/get", (route) =>
     route.fulfill({
@@ -184,22 +196,43 @@ export async function box(locator: Locator) {
 /**
  * Waits for the CSS transitions and animations on the element and every ancestor (the drawer
  * slide, the rail width) to finish, so later measurements see the final layout. Endless
- * animations, such as spinners, are skipped.
+ * animations, such as spinners, and scroll-driven ones (the roster's scroll fade, which follows a
+ * ScrollTimeline and never finishes) are skipped. The wait is bounded: if time-based animations
+ * are still running after `timeout` ms, it fails and names them instead of hanging the test.
  */
-export async function settle(locator: Locator) {
-  await locator.evaluate(async (element) => {
+export async function settle(locator: Locator, timeout = 10_000) {
+  await locator.evaluate(async (element, timeout) => {
+    const deadline = performance.now() + timeout;
     for (;;) {
       const running: Animation[] = [];
       for (let node: Element | null = element; node; node = node.parentElement) {
         for (const animation of node.getAnimations()) {
           const end = animation.effect?.getComputedTiming().endTime;
-          if (animation.playState === "running" && end !== Infinity) running.push(animation);
+          if (
+            animation.playState === "running" &&
+            end !== Infinity &&
+            animation.timeline instanceof DocumentTimeline
+          )
+            running.push(animation);
         }
       }
       if (running.length === 0) return;
-      await Promise.all(running.map((animation) => animation.finished.catch(() => undefined)));
+      const left = deadline - performance.now();
+      const names = running.map((animation) =>
+        animation instanceof CSSAnimation
+          ? animation.animationName
+          : animation instanceof CSSTransition
+            ? `transition:${animation.transitionProperty}`
+            : animation.id || "animation",
+      );
+      if (left <= 0)
+        throw new Error(`settle: still running after ${timeout}ms: ${names.join(", ")}`);
+      await Promise.race([
+        Promise.all(running.map((animation) => animation.finished.catch(() => undefined))),
+        new Promise((resolve) => setTimeout(resolve, left)),
+      ]);
     }
-  });
+  }, timeout);
 }
 
 /** The goal rows in the order the board shows them. */
