@@ -23,13 +23,15 @@ test("the board lists goals worst first under their bots, with chips and pauses"
   await expect(page).toHaveURL(/\/app\/focus$/);
   await expect(page.getByRole("heading", { name: "Focus", exact: true })).toBeVisible();
 
-  await expect.poll(() => rowStatuses(page)).toEqual([
-    ["Answer the vendor question", "needs_you"],
-    ["Ship the billing export", "stalled"],
-    ["Draft the weekly report", "waiting"],
-    ["Refactor the parser", "moving"],
-    ["Fix the flaky import test", "stalled"],
-  ]);
+  await expect
+    .poll(() => rowStatuses(page))
+    .toEqual([
+      ["Answer the vendor question", "needs_you"],
+      ["Ship the billing export", "stalled"],
+      ["Draft the weekly report", "waiting"],
+      ["Refactor the parser", "moving"],
+      ["Fix the flaky import test", "stalled"],
+    ]);
   await expect(page.locator(`[data-focus-bot="${bots.research}"] h2`)).toHaveText("Research");
   await expect(page.locator(`[data-bot-goal-row="${bots.research}"]`)).toContainText(
     "Working, no goal linked",
@@ -67,7 +69,7 @@ test("the board lists goals worst first under their bots, with chips and pauses"
   await expect.poll(() => pauses).toEqual([{ itemId: "Ship the billing export", paused: true }]);
 });
 
-test("the badge sits on the avatar in the list and the mini rail, and opens the board on that bot", async ({
+test("the badge sits on the avatar in the list and the mini rail, and opens the board from the list", async ({
   page,
 }, testInfo) => {
   const bots = await setUpBots(page, "badge");
@@ -95,6 +97,13 @@ test("the badge sits on the avatar in the list and the mini rail, and opens the 
   expect(unread.x).toBeGreaterThan(avatar.x + avatar.width / 2);
   await captureScreenshot(page, testInfo, "fork-focus-badge-mini-rail");
 
+  // Nat, 5 Dec 2026: in the mini rail the badge is display-only; a click on it opens the chat.
+  await expect(page.locator("button[data-goal-badge]")).toHaveCount(0);
+  await page.mouse.click(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
+
+  // In the list the badge is still a button that opens the board on that bot.
+  await page.getByTestId("restore-bots-sidebar").click();
   await badge(page, bots.research).click();
   await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.research}$`));
   await expect.poll(() => rowStatuses(page)).toEqual([["Fix the flaky import test", "stalled"]]);
@@ -105,15 +114,20 @@ test("the badge sits on the avatar in the list and the mini rail, and opens the 
 test.describe("at 768 px", () => {
   test.use({ viewport: { width: 768, height: 900 } });
 
-  test("the mini rail keeps the Focus button and the badge", async ({ page }) => {
+  test("the mini rail keeps the Focus button and the badge as a mark", async ({ page }) => {
     const bots = await setUpBots(page, "768");
     await mockGoals(page, bots);
     await page.goto(`/app/${bots.chief}`);
     await page.getByTestId("minimize-bots-sidebar").click();
     await expect(page.locator("[data-fork-focus-button]")).toBeVisible();
-    await expect(badge(page, bots.chief)).toBeVisible();
-    await badge(page, bots.chief).click();
-    await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.chief}$`));
+    await expect(badge(page, bots.research)).toBeVisible();
+    // A click on the badge's spot opens the bot's chat (Nat, 5 Dec 2026).
+    const mark = await box(badge(page, bots.research));
+    await page.mouse.click(mark.x + mark.width / 2, mark.y + mark.height / 2);
+    await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
+    // Goals stay one click away on the Focus button.
+    await page.locator("[data-fork-focus-button]").click();
+    await expect(page).toHaveURL(/\/app\/focus$/);
   });
 });
 

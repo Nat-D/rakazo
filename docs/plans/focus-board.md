@@ -322,16 +322,16 @@ easy to rebase onto upstream `elie222/rakazo`. This plan follows it as below.
 
 All fork logic is in new files, in `fork/` folders or `fork-`-named files:
 
-| Package | Fork folder | Holds |
-| ------- | ----------- | ----- |
-| `packages/core` | `src/fork/goals/` | `goal-links.ts`, `goal-status.ts`, `goal-nudge-policy.ts` (pure), their tests |
-| `packages/contracts` | `src/fork/goals/` | `goals-rpc.ts`, link validators, the fork account-export records, the switch flag type |
-| `packages/db` | `src/fork/goals/` | `goal-read-model.ts`, `goal-links-repository.ts`, `fork-row-security-models.ts` |
-| `packages/adapters` | `src/fork/goals/` | `fork-goal-links.tool-definition.ts`, `goal-link-tools.ts` (wrappers), `goal-nudge.ts`, `goal-nudge.prompt.ts`, `hub-observer-client.ts`, `fork-housekeeping.ts`, `fork-tool-extensions.ts` |
-| `apps/api` | `src/fork/` | `fork-routes.ts` (the `goals` router and the memory-route wrapper), `hub-events-route.ts`, `fork-env.ts` |
-| `apps/web` | `src/fork/` | `fork-slots.tsx`, `focus/` (page, rows, goal sheet, `goal-badge.tsx`) |
-| `apps/web/e2e` | `fork/focus/` | the Playwright specs |
-| `packages/db/prisma/migrations` | `<ts>_fork_focus_board_*` | the fork migrations |
+| Package                         | Fork folder               | Holds                                                                                                                                                                                       |
+| ------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`                 | `src/fork/goals/`         | `goal-links.ts`, `goal-status.ts`, `goal-nudge-policy.ts` (pure), their tests                                                                                                               |
+| `packages/contracts`            | `src/fork/goals/`         | `goals-rpc.ts`, link validators, the fork account-export records, the switch flag type                                                                                                      |
+| `packages/db`                   | `src/fork/goals/`         | `goal-read-model.ts`, `goal-links-repository.ts`, `fork-row-security-models.ts`                                                                                                             |
+| `packages/adapters`             | `src/fork/goals/`         | `fork-goal-links.tool-definition.ts`, `goal-link-tools.ts` (wrappers), `goal-nudge.ts`, `goal-nudge.prompt.ts`, `hub-observer-client.ts`, `fork-housekeeping.ts`, `fork-tool-extensions.ts` |
+| `apps/api`                      | `src/fork/`               | `fork-routes.ts` (the `goals` router and the memory-route wrapper), `hub-events-route.ts`, `fork-env.ts`                                                                                    |
+| `apps/web`                      | `src/fork/`               | `fork-slots.tsx`, `focus/` (page, rows, goal sheet, `goal-badge.tsx`)                                                                                                                       |
+| `apps/web/e2e`                  | `fork/focus/`             | the Playwright specs                                                                                                                                                                        |
+| `packages/db/prisma/migrations` | `<ts>_fork_focus_board_*` | the fork migrations                                                                                                                                                                         |
 
 Each package gets one `./fork` subpath in its `package.json` `exports`, pointing at `src/fork/index.ts`,
 so upstream barrels (`packages/core/src/index.ts` and the others) stay untouched.
@@ -354,9 +354,9 @@ so upstream barrels (`packages/core/src/index.ts` and the others) stay untouched
     3. in that `finish`, when the result is an item (not `{ error }`), upserts the item's row in
        `fork_goal_links` (links, `lastRunId`), publishes `goals`, then calls the real `call.finish` with
        the item plus its links.
-    The link write is an idempotent upsert keyed by item id, so a retried call writes the same row.
-    It runs after the item write, not in one transaction with it. If it fails, the item is kept, and the
-    tool result says the links were not saved, so the bot can retry with `scratchpad_update`.
+       The link write is an idempotent upsert keyed by item id, so a retried call writes the same row.
+       It runs after the item write, not in one transaction with it. If it fails, the item is kept, and the
+       tool result says the links were not saved, so the bot can retry with `scratchpad_update`.
   - `scratchpad_list` is wrapped to add each item's links to its result.
   - **The minimal hook for tools** is therefore two lines in two upstream files (the call and its
     import), not an edit to the scratchpad tool definition or handler. Without it the fork could not add
@@ -382,13 +382,13 @@ New Prisma models in one clearly marked block at the end of `schema.prisma`
 back-relation line goes into any upstream model (D15). The foreign keys and `ON DELETE CASCADE` are
 declared in the fork migration SQL only, as row-level security and raw indexes already are.
 
-| Table | Key | Columns | Notes |
-| ----- | --- | ------- | ----- |
-| `fork_goal_links` | `itemId` (PK, FK `scratchpad_items` cascade) | `spaceId` (FK `spaces` cascade), `botId`, `hubTaskIds TEXT[] NOT NULL DEFAULT '{}'`, `officeTaskId TEXT NULL`, `officeTaskUrl TEXT NULL`, `nudgePaused BOOLEAN NOT NULL DEFAULT false`, `lastRunId TEXT NULL`, `updatedAt` | one row per item that has links, a pause or a last run. Index `[spaceId, botId]`. Row-level security |
-| `fork_goal_bot_settings` | `botId` (PK, FK `bots` cascade) | `spaceId`, `autoNudge BOOLEAN NOT NULL DEFAULT true` | per-bot pause. A missing row means the default. Row-level security |
-| `fork_goal_user_settings` | `userId` (PK, FK `users` cascade) | `autoNudge BOOLEAN NOT NULL DEFAULT false`, `nudgePausedUntil TIMESTAMP(3) NULL`, `stallMinutes INTEGER NOT NULL DEFAULT 120` | per-user, like `User` flags. Read and written only for the signed-in user's own id. Not a tenant table |
-| `fork_goal_nudges` | `id` | see [Audit trail](#audit-trail) | FK `scratchpad_items` cascade. Row-level security |
-| `fork_hub_task_statuses` | `(spaceId, taskId)` unique | see [Hub status ingest](#3-hub-status-ingest) | Row-level security |
+| Table                     | Key                                          | Columns                                                                                                                                                                                                                    | Notes                                                                                                  |
+| ------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `fork_goal_links`         | `itemId` (PK, FK `scratchpad_items` cascade) | `spaceId` (FK `spaces` cascade), `botId`, `hubTaskIds TEXT[] NOT NULL DEFAULT '{}'`, `officeTaskId TEXT NULL`, `officeTaskUrl TEXT NULL`, `nudgePaused BOOLEAN NOT NULL DEFAULT false`, `lastRunId TEXT NULL`, `updatedAt` | one row per item that has links, a pause or a last run. Index `[spaceId, botId]`. Row-level security   |
+| `fork_goal_bot_settings`  | `botId` (PK, FK `bots` cascade)              | `spaceId`, `autoNudge BOOLEAN NOT NULL DEFAULT true`                                                                                                                                                                       | per-bot pause. A missing row means the default. Row-level security                                     |
+| `fork_goal_user_settings` | `userId` (PK, FK `users` cascade)            | `autoNudge BOOLEAN NOT NULL DEFAULT false`, `nudgePausedUntil TIMESTAMP(3) NULL`, `stallMinutes INTEGER NOT NULL DEFAULT 120`                                                                                              | per-user, like `User` flags. Read and written only for the signed-in user's own id. Not a tenant table |
+| `fork_goal_nudges`        | `id`                                         | see [Audit trail](#audit-trail)                                                                                                                                                                                            | FK `scratchpad_items` cascade. Row-level security                                                      |
+| `fork_hub_task_statuses`  | `(spaceId, taskId)` unique                   | see [Hub status ingest](#3-hub-status-ingest)                                                                                                                                                                              | Row-level security                                                                                     |
 
 The three tenant tables join row-level security through `FORK_ROW_SECURITY_MODELS`
 (`packages/db/src/fork/goals/fork-row-security-models.ts`), spread into the upstream
@@ -423,31 +423,31 @@ Sizes count changed lines, including the import. Every hook carries a `// fork: 
 
 **PR 1. Goal links**
 
-| Upstream file | Hook | Size | Why it cannot be avoided |
-| ------------- | ---- | ---- | ------------------------ |
-| `packages/db/prisma/schema.prisma` | marked block appended at the end with `fork_goal_links` | ~15 (appended, none inside upstream models) | Prisma generates the client from this one file |
-| `packages/db/src/database/row-security.ts` (set at 104-199) | `...FORK_ROW_SECURITY_MODELS` | 2 | the RLS extension only scopes models in this set |
-| `packages/adapters/src/tools/builtin.tool-definition.ts:21` | `builtinAgentTools = forkExtendToolDefinitions([...])` | 2 | the only place built-in tool schemas are assembled |
-| `packages/adapters/src/runs/tools/run-tools.ts:62` | `TOOL_HANDLERS = forkWrapToolHandlers(new Map([...]))` | 2 | the only dispatch map for built-in tools |
-| `apps/api/src/router.ts:221` | `forkWrapMemoryRoutes(memoryRoutes(ctx))` | 2 | the scratchpad RPC has no after-write hook |
-| `packages/contracts/src/account/account-export.ts:55` | `...FORK_ACCOUNT_EXPORT_RECORDS` in the union | 2 | the record union is closed |
-| `packages/db/src/account/account-export.ts:~439` | append `exportForkGoalLinks(...)` records after the items | 2 | export lists every table explicitly |
-| `apps/api/src/account/account-import.ts:814-830` | keep the new item id in `space.ids`; `case "fork_goal_link"` delegating to the fork importer | ~6 | the import does not record the item id mapping today, and the switch is closed |
-| `packages/{core,contracts,db,adapters}/package.json` | one `./fork` export each | 4 × ~5 | explicit `exports`, no wildcard |
-| `packages/db/src/database/row-security.postgres.test.ts` | only if its table list is hand-kept; it reads `ROW_SECURITY_MODELS` (1252), so likely none | 0-2 | the test checks every RLS table has policies |
+| Upstream file                                               | Hook                                                                                         | Size                                        | Why it cannot be avoided                                                       |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------ |
+| `packages/db/prisma/schema.prisma`                          | marked block appended at the end with `fork_goal_links`                                      | ~15 (appended, none inside upstream models) | Prisma generates the client from this one file                                 |
+| `packages/db/src/database/row-security.ts` (set at 104-199) | `...FORK_ROW_SECURITY_MODELS`                                                                | 2                                           | the RLS extension only scopes models in this set                               |
+| `packages/adapters/src/tools/builtin.tool-definition.ts:21` | `builtinAgentTools = forkExtendToolDefinitions([...])`                                       | 2                                           | the only place built-in tool schemas are assembled                             |
+| `packages/adapters/src/runs/tools/run-tools.ts:62`          | `TOOL_HANDLERS = forkWrapToolHandlers(new Map([...]))`                                       | 2                                           | the only dispatch map for built-in tools                                       |
+| `apps/api/src/router.ts:221`                                | `forkWrapMemoryRoutes(memoryRoutes(ctx))`                                                    | 2                                           | the scratchpad RPC has no after-write hook                                     |
+| `packages/contracts/src/account/account-export.ts:55`       | `...FORK_ACCOUNT_EXPORT_RECORDS` in the union                                                | 2                                           | the record union is closed                                                     |
+| `packages/db/src/account/account-export.ts:~439`            | append `exportForkGoalLinks(...)` records after the items                                    | 2                                           | export lists every table explicitly                                            |
+| `apps/api/src/account/account-import.ts:814-830`            | keep the new item id in `space.ids`; `case "fork_goal_link"` delegating to the fork importer | ~6                                          | the import does not record the item id mapping today, and the switch is closed |
+| `packages/{core,contracts,db,adapters}/package.json`        | one `./fork` export each                                                                     | 4 × ~5                                      | explicit `exports`, no wildcard                                                |
+| `packages/db/src/database/row-security.postgres.test.ts`    | only if its table list is hand-kept; it reads `ROW_SECURITY_MODELS` (1252), so likely none   | 0-2                                         | the test checks every RLS table has policies                                   |
 
 **PR 2. Goal status, board and badge**
 
-| Upstream file | Hook | Size | Why it cannot be avoided |
-| ------------- | ---- | ---- | ------------------------ |
-| `packages/contracts/src/rpc/app-contract.ts:29` | `...forkRpc` | 2 | the app contract is one object |
-| `apps/api/src/router.ts` | `...forkRoutes(ctx)` | 2 | the router is one object |
-| `packages/contracts/src/spaces/space.ts:141-155` | `"goals"` in `SpaceChangeKind` | 1 | closed enum; the stream drops unknown kinds |
-| `apps/web/src/lib/query/space-changes.ts:31,36` | a `goals` entry, and `["goals","list"]`, `["goals","summary"]` added to the `runs` and `routines` entries | 3 | the mapping is one table; this avoids server hooks in every run and routine writer |
-| `apps/web/src/App.tsx:463-471` | `{forkAppRailRoutes()}` inside the `AppRailLayout` route | 2 | routes are declared in one tree |
-| `apps/web/src/pages/shell/sidebar/sidebar-header.tsx:114` | `<ForkSidebarHeaderSlot mini={mini} />` beside Activity, outside the `mini ? null` branch | 2 | no header action slot |
-| `apps/web/src/pages/shell/sidebar/sidebar-footer.tsx:235-246` | `<ForkPhoneMenuSlot />` after Board | 2 | no menu slot |
-| `apps/web/src/pages/shell/sidebar/sidebar-roster.tsx:411-433` | `<ForkRosterTileBadge botId mini />` once in the tile layout and once in the list layout | 3 | no tile decoration slot; the badge must sit on the avatar |
+| Upstream file                                                 | Hook                                                                                                      | Size | Why it cannot be avoided                                                           |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---- | ---------------------------------------------------------------------------------- |
+| `packages/contracts/src/rpc/app-contract.ts:29`               | `...forkRpc`                                                                                              | 2    | the app contract is one object                                                     |
+| `apps/api/src/router.ts`                                      | `...forkRoutes(ctx)`                                                                                      | 2    | the router is one object                                                           |
+| `packages/contracts/src/spaces/space.ts:141-155`              | `"goals"` in `SpaceChangeKind`                                                                            | 1    | closed enum; the stream drops unknown kinds                                        |
+| `apps/web/src/lib/query/space-changes.ts:31,36`               | a `goals` entry, and `["goals","list"]`, `["goals","summary"]` added to the `runs` and `routines` entries | 3    | the mapping is one table; this avoids server hooks in every run and routine writer |
+| `apps/web/src/App.tsx:463-471`                                | `{forkAppRailRoutes()}` inside the `AppRailLayout` route                                                  | 2    | routes are declared in one tree                                                    |
+| `apps/web/src/pages/shell/sidebar/sidebar-header.tsx:114`     | `<ForkSidebarHeaderSlot mini={mini} />` beside Activity, outside the `mini ? null` branch                 | 2    | no header action slot                                                              |
+| `apps/web/src/pages/shell/sidebar/sidebar-footer.tsx:235-246` | `<ForkPhoneMenuSlot />` after Board                                                                       | 2    | no menu slot                                                                       |
+| `apps/web/src/pages/shell/sidebar/sidebar-roster.tsx:411-433` | `<ForkRosterTileBadge botId mini />` once in the tile layout and once in the list layout                  | 3    | no tile decoration slot; the badge must sit on the avatar                          |
 
 **PR 3. Hub ingest**
 
@@ -462,14 +462,14 @@ The hub variables are parsed by `fork-env.ts`, not added to `apps/api/src/env.ts
 
 **PR 4. Nudges**
 
-| Upstream file | Hook | Size | Why it cannot be avoided |
-| ------------- | ---- | ---- | ------------------------ |
-| `packages/db/prisma/schema.prisma` | `fork_goal_nudges`, `fork_goal_bot_settings`, `fork_goal_user_settings` in the fork block | ~35 (appended) | as PR 1 |
-| `packages/contracts/src/runs/runs.ts:33` | `"goal_nudge"` in `RUN_TRIGGERS` | 1 | clients parse run rows with `RunTriggerSchema`; an unknown trigger fails |
-| `packages/adapter-kit/src/background-jobs.ts:19-…` | `"fork.goal-nudge-check": z.object({ botId })` | 1 | the payload map is closed |
-| `packages/adapters/src/runs/wakeups/background-job-handlers.ts:~341` | one handler entry delegating to `goal-nudge.ts` | 2 | the handler map is closed |
-| `packages/adapters/src/runs/lifecycle/run-complete.ts:115` (`completeRun`) | `bestEffort("fork.goal-run-ended", forkAfterRunComplete(ctx))` | 2 | AGENTS.md wants the reschedule where the work ends, not in a sweep |
-| `packages/adapters/src/runs/assembly/*` | only if run assembly refuses a trigger it does not know; then one mapping line treating `goal_nudge` like other non-owner runs. To be checked in PR 4 | 0-2 | |
+| Upstream file                                                              | Hook                                                                                                                                                  | Size           | Why it cannot be avoided                                                 |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------ |
+| `packages/db/prisma/schema.prisma`                                         | `fork_goal_nudges`, `fork_goal_bot_settings`, `fork_goal_user_settings` in the fork block                                                             | ~35 (appended) | as PR 1                                                                  |
+| `packages/contracts/src/runs/runs.ts:33`                                   | `"goal_nudge"` in `RUN_TRIGGERS`                                                                                                                      | 1              | clients parse run rows with `RunTriggerSchema`; an unknown trigger fails |
+| `packages/adapter-kit/src/background-jobs.ts:19-…`                         | `"fork.goal-nudge-check": z.object({ botId })`                                                                                                        | 1              | the payload map is closed                                                |
+| `packages/adapters/src/runs/wakeups/background-job-handlers.ts:~341`       | one handler entry delegating to `goal-nudge.ts`                                                                                                       | 2              | the handler map is closed                                                |
+| `packages/adapters/src/runs/lifecycle/run-complete.ts:115` (`completeRun`) | `bestEffort("fork.goal-run-ended", forkAfterRunComplete(ctx))`                                                                                        | 2              | AGENTS.md wants the reschedule where the work ends, not in a sweep       |
+| `packages/adapters/src/runs/assembly/*`                                    | only if run assembly refuses a trigger it does not know; then one mapping line treating `goal_nudge` like other non-owner runs. To be checked in PR 4 | 0-2            |                                                                          |
 
 The same four reconciler lines from PR 3 serve PR 4. Whichever ships first adds them.
 
@@ -483,13 +483,13 @@ tool definition, `scratchpad-tools.ts`, `run-tools-tasks.ts`, `scratchpad-contex
 
 **Fields** (in `fork_goal_links`, all optional):
 
-| Field | Rule |
-| ----- | ---- |
-| `hubTaskIds` | each `^T-\d{1,7}$`, upper-cased, de-duplicated, at most 20 |
-| `officeTaskId` | 1-100 printable characters |
-| `officeTaskUrl` | `https:` only, at most 2,000 characters, shown as a link with `rel="noopener noreferrer"` |
-| `nudgePaused` | per-goal pause (part 4). Nat sets it in the UI. Bots cannot set it |
-| `lastRunId` | the run that last added or updated this item through a tool, or that a nudge started (part 2) |
+| Field           | Rule                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `hubTaskIds`    | each `^T-\d{1,7}$`, upper-cased, de-duplicated, at most 20                                    |
+| `officeTaskId`  | 1-100 printable characters                                                                    |
+| `officeTaskUrl` | `https:` only, at most 2,000 characters, shown as a link with `rel="noopener noreferrer"`     |
+| `nudgePaused`   | per-goal pause (part 4). Nat sets it in the UI. Bots cannot set it                            |
+| `lastRunId`     | the run that last added or updated this item through a tool, or that a nudge started (part 2) |
 
 **Tools.** The new parameters are added by the fork schema extension, so bots learn them from the
 schema. The parameters are camelCase, like the existing `itemId` and `includeDone`.
@@ -759,7 +759,6 @@ hub's bucket (5 calls, one more per 45 s), and a 429 blocks every call until its
    > you. Find it in your open work (or with scratchpad_list) and continue it. If you cannot make
    > progress, do one of these: ask Nat with ask_user, schedule a follow-up and record its id in the
    > item, or park the item with the reason in its notes.
-
 **No outside text is lifted into the nudge.** The title, notes and office id can come from a Connext
 Office task, an email or a bot. They are never copied into the system row or the task prompt. The bot
 reads the item from its own `<scratchpad_open>` context, where item text is already escaped as prompt
@@ -836,13 +835,13 @@ no-op. Then `wakeRun`.
 
 **Rate limits.** All are counted from `fork_goal_nudges` rows, so no extra state is needed.
 
-| Limit | Default (D4) |
-| ----- | ------------ |
+| Limit                                           | Default (D4)                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Per goal, without progress since the last nudge | at most 3 automatic nudges in a row. After that the goal shows "Stalled, gave up nudging" until it makes progress or Nat nudges it by hand |
-| Per goal, spacing | the threshold, then 2×, then 4× (2 h, 4 h, 8 h with the default) |
-| Per bot | at most 1 automatic nudge per 30 minutes |
-| Per user | at most 20 automatic nudges per 24 h. Over that, nudges are skipped and the board header says so |
-| A nudge run that failed | counts as no progress. Two failed nudge runs in a row stop auto-nudge for that bot for 24 h, like strategic check-ins' failure backoff |
+| Per goal, spacing                               | the threshold, then 2×, then 4× (2 h, 4 h, 8 h with the default)                                                                           |
+| Per bot                                         | at most 1 automatic nudge per 30 minutes                                                                                                   |
+| Per user                                        | at most 20 automatic nudges per 24 h. Over that, nudges are skipped and the board header says so                                           |
+| A nudge run that failed                         | counts as no progress. Two failed nudge runs in a row stop auto-nudge for that bot for 24 h, like strategic check-ins' failure backoff     |
 
 **What resets the "in a row" count.** Progress since the last nudge means: a hub progress or state
 change on a counted task, a status change of the item, a Nat message in the chat, or an item write from
@@ -933,15 +932,22 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
 - **What it shows (D9).** By default only Needs you and Stalled. An icon tells them apart, as well as a
   token colour: `warning` for Needs you, `muted-foreground` with a pause glyph for Stalled. The
   `destructive` red stays the error dot's.
-- **Accessibility.** The badge is its own control with an accessible name ("2 goals stalled. Show
+- **Accessibility.** In the list and tiles the badge is its own control with an accessible name ("2 goals stalled. Show
   goals"), so the tile's `aria-describedby` is not edited. The slot is placed so the badge is not nested
   inside the tile's own button; PR 2 picks that spot in the tile markup and records it in the hooks
   check.
 - **Tapping.**
-  - The badge has a 24 × 24 px hit area made with a pseudo-element. Tapping it opens a bottom `Sheet`
-    listing that bot's goals: the same rows as the board, stacked, with the Nudge button.
+  - **Mini rail: display-only (Nat, 5 Dec 2026).** In the phone "Minimize bots" rail and the 768 px+
+    mini rail the badge is a status mark, not a control: a `span` with `pointer-events-none`, no hit
+    area, `aria-hidden`, same position, colour and icon. A tap or click anywhere on the tile, the
+    badge's spot included, opens that bot's chat. Goals stay reachable from the Focus button and menu
+    item (`/app/focus`). `GoalBadge` tells the mini rail from the slot's existing layout values (a
+    centred 40 px avatar), so the upstream hook line is unchanged.
+  - In the list and tiles the badge has a 24 × 24 px hit area made with a pseudo-element. Tapping it
+    on a phone opens a bottom `Sheet` listing that bot's goals: the same rows as the board, stacked,
+    with the Nudge button.
   - Tapping anywhere else on the tile opens the chat, as today. Long-press keeps the context menu.
-  - On desktop, clicking the badge opens `/app/focus?bot=<id>`.
+  - On desktop, clicking the badge in the list or tiles opens `/app/focus?bot=<id>`.
 - **Code layout.** The badge is `apps/web/src/fork/focus/goal-badge.tsx`. `sidebar/` gains no file, and
   `phone-rail.tsx` is unchanged.
 
@@ -1026,11 +1032,11 @@ format; (d) not needed by part 3):
 **Fork migrations only, named with a `fork_` prefix after the timestamp** (Prisma orders by the
 timestamp, so the prefix goes in the name part). Timestamps follow the latest migration at merge time:
 
-| PR | Migration | Contents |
-| -- | --------- | -------- |
-| 1 | `<ts>_fork_focus_board_goal_links` | `CREATE TABLE fork_goal_links` |
-| 3 | `<ts>_fork_focus_board_hub_statuses` | `CREATE TABLE fork_hub_task_statuses` |
-| 4 | `<ts>_fork_focus_board_nudges` | `CREATE TABLE fork_goal_nudges`, `fork_goal_bot_settings`, `fork_goal_user_settings` |
+| PR  | Migration                            | Contents                                                                             |
+| --- | ------------------------------------ | ------------------------------------------------------------------------------------ |
+| 1   | `<ts>_fork_focus_board_goal_links`   | `CREATE TABLE fork_goal_links`                                                       |
+| 3   | `<ts>_fork_focus_board_hub_statuses` | `CREATE TABLE fork_hub_task_statuses`                                                |
+| 4   | `<ts>_fork_focus_board_nudges`       | `CREATE TABLE fork_goal_nudges`, `fork_goal_bot_settings`, `fork_goal_user_settings` |
 
 - **No upstream table is altered.** `scratchpad_items`, `users` and `bots` get no column.
 - **Foreign keys** to `scratchpad_items`, `spaces`, `bots` and `users` are declared in the SQL with
@@ -1222,24 +1228,24 @@ touches and why, copied from the tables above.
 
 ## Risks and containment
 
-| Risk | Containment |
-| ---- | ----------- |
-| A bot that cannot progress is nudged in a loop, costing model spend | The give-up after 3 nudges without progress, where a nudge run's own reply or note touch is not progress; backoff; per-bot and per-user caps; failure backoff. The nudge text offers three exits that leave Stalled. Auto-nudge ships off (D2), and the whole feature is off until the switch is set. |
-| A goal where the bot only said "will continue" is hidden as Needs you | Needs you counts only explicit waits (waiting runs, pending `ask` blocks, hub `needsHuman`). A plain reply is progress and the goal goes Stalled (D7). |
-| A bot asks Nat in plain text instead of `ask_user`, and gets nudged | The goal shows Stalled with the reply time. The nudge waits the threshold, never fires within the threshold after Nat writes in that chat, and tells the bot to use `ask_user`. Nat can pause the goal. |
-| A nudge lands while Nat is mid-conversation or the bot waits on him | Never with an active or waiting run, a pending `ask` block, or a Nat message within the threshold. |
-| A nudge is mistaken for Nat's consent | It is a system row plus a `goal_nudge` run, never a `user` message. The trigger is not owner-started, so its prompt is outside content to the trust checks and the reviewer. It cannot answer cards, and approvals are unchanged. |
-| Outside text (an office task title, an email) is replayed to the bot with Rakazo's authority | The nudge names the item by id only, from a fixed template. Titles and notes reach the bot only through its escaped context and tool results, as today. |
-| The wrong goal gets the blame, because runs are attributed only through `lastRunId` | Bot-level rows show unattributed work instead of guessing. A bot that works without touching the item shows Stalled until it updates the item. The nudge text asks it to update the item, which teaches the habit. |
-| A missing or broken hub integration produces false Stalled goals and nudges | A goal whose structured hub ids are all unknown is labelled "nudge off: unknown hub ids" and never auto-nudged. Its status still comes from Rakazo's signals. |
-| A stray `T-` id in notes (a quoted example) changes a goal | It is labelled "from notes". If the hub does not know it, it is ignored entirely and cannot switch the nudge off. If it is a real task, it can show the goal Moving; setting structured ids overrides notes. |
-| The hub token leaks | It lives in `.env` only, is read only on the server, is never logged, and is read-only and project-scoped on the hub side (H1). |
-| The hub client breaks AGENTS.md's vendor rule (a one-off integration with one service's own API, configured by service-specific env vars) | Deliberate and fork-only, like the rest of this plan. It is never offered upstream. The client sits in its own fork module behind the `goals` read model, so dropping it leaves parts 1, 2 and 4 working on Rakazo signals alone. |
-| Upstream rebase conflicts | Fork logic is in fork folders and fork tables. Upstream files carry only the hooks listed per PR (about 60 lines, each a call, spread, enum entry or slot) plus an appended schema block. `fork-hooks.test.mjs` fails if a rebase drops one. |
-| Upstream later changes the scratchpad tools' result shape or arguments | The wrapper delegates unchanged and only reads the item id from the result. Its unit test calls the real upstream handler, so a shape change fails there, not in production. |
-| The link write fails after the item write (not one transaction) | The item is kept and the tool result says the links were not saved; the bot can retry. The upsert is idempotent. |
-| Overlap with the daily strategic check-in | Accepted (D14). At most one extra check-in a day, and it cannot act. |
-| Board load with many bots | Bounded per-source queries with existing indexes, and refresh on signal only. Measured in the Postgres test with 50 bots × 40 items. |
+| Risk                                                                                                                                      | Containment                                                                                                                                                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A bot that cannot progress is nudged in a loop, costing model spend                                                                       | The give-up after 3 nudges without progress, where a nudge run's own reply or note touch is not progress; backoff; per-bot and per-user caps; failure backoff. The nudge text offers three exits that leave Stalled. Auto-nudge ships off (D2), and the whole feature is off until the switch is set. |
+| A goal where the bot only said "will continue" is hidden as Needs you                                                                     | Needs you counts only explicit waits (waiting runs, pending `ask` blocks, hub `needsHuman`). A plain reply is progress and the goal goes Stalled (D7).                                                                                                                                                |
+| A bot asks Nat in plain text instead of `ask_user`, and gets nudged                                                                       | The goal shows Stalled with the reply time. The nudge waits the threshold, never fires within the threshold after Nat writes in that chat, and tells the bot to use `ask_user`. Nat can pause the goal.                                                                                               |
+| A nudge lands while Nat is mid-conversation or the bot waits on him                                                                       | Never with an active or waiting run, a pending `ask` block, or a Nat message within the threshold.                                                                                                                                                                                                    |
+| A nudge is mistaken for Nat's consent                                                                                                     | It is a system row plus a `goal_nudge` run, never a `user` message. The trigger is not owner-started, so its prompt is outside content to the trust checks and the reviewer. It cannot answer cards, and approvals are unchanged.                                                                     |
+| Outside text (an office task title, an email) is replayed to the bot with Rakazo's authority                                              | The nudge names the item by id only, from a fixed template. Titles and notes reach the bot only through its escaped context and tool results, as today.                                                                                                                                               |
+| The wrong goal gets the blame, because runs are attributed only through `lastRunId`                                                       | Bot-level rows show unattributed work instead of guessing. A bot that works without touching the item shows Stalled until it updates the item. The nudge text asks it to update the item, which teaches the habit.                                                                                    |
+| A missing or broken hub integration produces false Stalled goals and nudges                                                               | A goal whose structured hub ids are all unknown is labelled "nudge off: unknown hub ids" and never auto-nudged. Its status still comes from Rakazo's signals.                                                                                                                                         |
+| A stray `T-` id in notes (a quoted example) changes a goal                                                                                | It is labelled "from notes". If the hub does not know it, it is ignored entirely and cannot switch the nudge off. If it is a real task, it can show the goal Moving; setting structured ids overrides notes.                                                                                          |
+| The hub token leaks                                                                                                                       | It lives in `.env` only, is read only on the server, is never logged, and is read-only and project-scoped on the hub side (H1).                                                                                                                                                                       |
+| The hub client breaks AGENTS.md's vendor rule (a one-off integration with one service's own API, configured by service-specific env vars) | Deliberate and fork-only, like the rest of this plan. It is never offered upstream. The client sits in its own fork module behind the `goals` read model, so dropping it leaves parts 1, 2 and 4 working on Rakazo signals alone.                                                                     |
+| Upstream rebase conflicts                                                                                                                 | Fork logic is in fork folders and fork tables. Upstream files carry only the hooks listed per PR (about 60 lines, each a call, spread, enum entry or slot) plus an appended schema block. `fork-hooks.test.mjs` fails if a rebase drops one.                                                          |
+| Upstream later changes the scratchpad tools' result shape or arguments                                                                    | The wrapper delegates unchanged and only reads the item id from the result. Its unit test calls the real upstream handler, so a shape change fails there, not in production.                                                                                                                          |
+| The link write fails after the item write (not one transaction)                                                                           | The item is kept and the tool result says the links were not saved; the bot can retry. The upsert is idempotent.                                                                                                                                                                                      |
+| Overlap with the daily strategic check-in                                                                                                 | Accepted (D14). At most one extra check-in a day, and it cannot act.                                                                                                                                                                                                                                  |
+| Board load with many bots                                                                                                                 | Bounded per-source queries with existing indexes, and refresh on signal only. Measured in the Postgres test with 50 bots × 40 items.                                                                                                                                                                  |
 
 ## Out of scope
 
