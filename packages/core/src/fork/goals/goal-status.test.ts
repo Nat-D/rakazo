@@ -1,3 +1,4 @@
+import type { GoalHubTask, HubTaskState } from "@rakazo/contracts/fork";
 import { describe, expect, it } from "vitest";
 import type { GoalRun, GoalStatusInput, HubTaskStatus } from "./goal-status.js";
 import {
@@ -523,11 +524,20 @@ describe("ordering and summary", () => {
       { status: "parked" as const, lastProgressAt: at(1).toISOString() },
       { status: "stalled" as const, lastProgressAt: at(3).toISOString() },
       { status: "waiting" as const, lastProgressAt: at(1).toISOString() },
+      { status: "finished" as const, lastProgressAt: at(1).toISOString() },
       { status: "needs_you" as const, lastProgressAt: at(11).toISOString() },
     ];
     expect(
       rows.sort(compareGoals).map((row) => `${row.status}@${row.lastProgressAt.slice(11, 13)}`),
-    ).toEqual(["needs_you@11", "stalled@03", "stalled@09", "waiting@01", "moving@01", "parked@01"]);
+    ).toEqual([
+      "needs_you@11",
+      "stalled@03",
+      "stalled@09",
+      "waiting@01",
+      "finished@01",
+      "moving@01",
+      "parked@01",
+    ]);
   });
 
   it("summarizes a bot's marks at now, counting lapsed waits as Stalled", () => {
@@ -608,5 +618,201 @@ describe("goalStatus: a hub status the hub has not confirmed lately", () => {
     );
     expect(result.hubTasks[0]).toMatchObject({ state: "done" });
     expect(result.hubTasks[0]).not.toHaveProperty("stale");
+  });
+});
+
+describe("goalStatus: every linked hub task is over (D20)", () => {
+  const statuses = (...entries: [string, HubTaskStatus][]) => new Map(entries);
+
+  it("is Finished, never nudged, when every linked task is done", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1", "T-2"),
+        hubStatuses: statuses(["T-1", hub({ state: "done" })], ["T-2", hub({ state: "done" })]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({
+      status: "finished",
+      reason: { kind: "hub_finished" },
+      nudgeAt: null,
+      wakesAt: null,
+      lapsesAt: null,
+    });
+    expect(goalNudgeDue(result, new Date(NOW.getTime() + 365 * 86_400_000))).toBe(false);
+  });
+
+  it("is Finished with a mix of done and cancelled tasks", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1", "T-2"),
+        hubStatuses: statuses(
+          ["T-1", hub({ state: "done" })],
+          ["T-2", hub({ state: "cancelled" })],
+        ),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "finished", reason: { kind: "hub_finished" } });
+  });
+
+  it.each(["pr_open", "in_review", "testing", "queued", "failed", "unknown"] as const)(
+    "stays Stalled while one linked task is %s",
+    (state) => {
+      const result = goalStatus(
+        goal({
+          links: links("T-1", "T-2"),
+          hubStatuses: statuses(["T-1", hub({ state: "done" })], ["T-2", hub({ state })]),
+        }),
+        NOW,
+      );
+      expect(result).toMatchObject({ status: "stalled", reason: { kind: "nothing_scheduled" } });
+      expect(result.nudgeAt).not.toBeNull();
+    },
+  );
+
+  it("stays Stalled on a done task whose PR the hub still calls merge-due", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1"),
+        hubStatuses: statuses(["T-1", hub({ state: "done", mergeDue: true })]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "stalled", reason: { kind: "nothing_scheduled" } });
+  });
+
+  it("stays Stalled with an old done row and another task the hub does not know", () => {
+    const old = new Date(NOW.getTime() - 86_400_000);
+    const result = goalStatus(
+      goal({
+        links: links("T-1", "T-2"),
+        hubStatuses: statuses(["T-1", hub({ state: "done", confirmedAt: old })]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "stalled", reason: { kind: "nothing_scheduled" } });
+  });
+
+  it("counts a stale cache row as unknown, so it blocks Finished", () => {
+    const old = new Date(NOW.getTime() - HUB_STATUS_STALE_MS - 1);
+    const result = goalStatus(
+      goal({
+        links: links("T-1", "T-2"),
+        hubStatuses: statuses(
+          ["T-1", hub({ state: "done" })],
+          ["T-2", hub({ state: "in_review", confirmedAt: old })],
+        ),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "stalled", reason: { kind: "nothing_scheduled" } });
+  });
+
+  it("is Finished on ids from notes the hub knows, all done", () => {
+    const result = goalStatus(
+      goal({
+        item: { title: "Ship T-101", notes: "Filed T-102", status: "open", updatedAt: at(8) },
+        hubStatuses: statuses(["T-101", hub({ state: "done" })], ["T-102", hub({ state: "done" })]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "finished", reason: { kind: "hub_finished" } });
+    expect(result.hubTasks.every((task) => task.fromNotes)).toBe(true);
+  });
+
+  it("ignores an id from notes the hub does not know, but needs one counted task", () => {
+    const known = goalStatus(
+      goal({
+        item: { title: "Ship", notes: "Filed T-101, see T-109", status: "open", updatedAt: at(8) },
+        hubStatuses: statuses(["T-101", hub({ state: "done" })]),
+      }),
+      NOW,
+    );
+    expect(known).toMatchObject({ status: "finished", reason: { kind: "hub_finished" } });
+
+    const none = goalStatus(
+      goal({
+        item: { title: "Ship", notes: "See T-109", status: "open", updatedAt: at(8) },
+      }),
+      NOW,
+    );
+    expect(none).toMatchObject({ status: "stalled", reason: { kind: "nothing_scheduled" } });
+  });
+
+  it("stays Stalled as today without hub links", () => {
+    const result = goalStatus(goal(), NOW);
+    expect(result).toMatchObject({ status: "stalled", reason: { kind: "nothing_scheduled" } });
+  });
+
+  it("keeps a parked item Parked", () => {
+    const result = goalStatus(
+      goal({
+        item: { title: "Ship", notes: "", status: "parked", updatedAt: at(8) },
+        links: links("T-1"),
+        hubStatuses: statuses(["T-1", hub({ state: "done" })]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "parked", reason: { kind: "parked" }, nudgeAt: null });
+  });
+
+  it("is Waiting on a routine follow-up even when every task is done", () => {
+    const result = goalStatus(
+      goal({
+        item: { title: "Ship", notes: "follow-up r-1", status: "open", updatedAt: at(8) },
+        links: links("T-1"),
+        routines: [{ id: "r-1", nextRunAt: at(14) }],
+        hubStatuses: statuses(["T-1", hub({ state: "done" })]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "waiting", reason: { kind: "follow_up" } });
+  });
+
+  it("is Moving or Needs you before Finished", () => {
+    const base = {
+      links: links("T-1"),
+      hubStatuses: statuses(["T-1", hub({ state: "done" })]),
+    };
+    expect(goalStatus(goal({ ...base, run: run({ status: "running" }) }), NOW).status).toBe(
+      "moving",
+    );
+    expect(goalStatus(goal({ ...base, run: run({ pendingAsk: true }) }), NOW).status).toBe(
+      "needs_you",
+    );
+  });
+
+  it("turns a lapsed wait Finished, not Stalled, when every counted hub task is over", () => {
+    const lapsed = {
+      status: "waiting" as const,
+      lapsesAt: at(11).toISOString(),
+      itemStatus: "open" as const,
+    };
+    const chip = (state: HubTaskState, extra: Partial<GoalHubTask> = {}) => ({
+      id: "T-101",
+      state,
+      fromNotes: false,
+      ...extra,
+    });
+    expect(goalStatusAt({ ...lapsed, hubTasks: [chip("done"), chip("cancelled")] }, NOW)).toBe(
+      "finished",
+    );
+    expect(goalStatusAt({ ...lapsed, hubTasks: [chip("done"), chip("pr_open")] }, NOW)).toBe(
+      "stalled",
+    );
+    expect(goalStatusAt({ ...lapsed, hubTasks: [chip("done", { flag: "merge_due" })] }, NOW)).toBe(
+      "stalled",
+    );
+    expect(goalStatusAt({ ...lapsed, hubTasks: [chip("running", { stale: true })] }, NOW)).toBe(
+      "stalled",
+    );
+    // An id from notes the hub does not know is ignored.
+    const fromNotes = [chip("done"), chip("unknown")].map((c) => ({ ...c, fromNotes: true }));
+    expect(goalStatusAt({ ...lapsed, hubTasks: fromNotes }, NOW)).toBe("finished");
+    expect(goalStatusAt({ ...lapsed, hubTasks: [] }, NOW)).toBe("stalled");
+    expect(goalStatusAt({ ...lapsed, itemStatus: "parked", hubTasks: [chip("done")] }, NOW)).toBe(
+      "parked",
+    );
   });
 });

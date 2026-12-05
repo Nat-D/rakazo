@@ -267,3 +267,28 @@ it("from 768 px up with the mini rail, the goal badge is a mark and the bot's go
 it("does nothing while no Focus button is mounted", () => {
   expect(openFocusSheet("research")).toBe(false);
 });
+
+it("shows a finished goal (D20) as Finished? Close it, never counted as Stalled", async () => {
+  const finished = {
+    ...goal("Ship the report", "chief", "finished"),
+    reason: { kind: "hub_finished" },
+    hubTasks: [{ id: "T-1", state: "done", fromNotes: false, url: null }],
+  };
+  rpcMock.goals.list.mockResolvedValue({
+    goals: [goal("Ship it", "chief", "moving"), finished, goal("Fix it", "research", "waiting")],
+    botRows: [],
+  });
+  await render("/app/focus", <FocusPage />);
+  // After Waiting, before Moving.
+  expect(rows()).toEqual(["Fix it", "Ship the report", "Ship it"]);
+  const row = document.querySelector('[data-goal-row="Ship the report"]');
+  expect(row?.getAttribute("data-goal-status")).toBe("finished");
+  expect(row?.textContent).toContain("Finished? Close it");
+  expect(row?.textContent).toContain("All linked hub tasks are done");
+  const count = (status: string) =>
+    document.querySelector(`[data-focus-count="${status}"]`)?.textContent;
+  expect(count("stalled")).toBe("Stalled0");
+  expect(count("moving")).toBe("Moving1");
+  expect(chip("chief")?.getAttribute("data-focus-bot-chip-status")).toBe("finished");
+  expect(chip("chief")?.getAttribute("aria-label")).toBe("Chief, Finished? Close it");
+});

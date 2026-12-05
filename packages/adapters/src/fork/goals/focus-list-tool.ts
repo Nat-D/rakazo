@@ -1,4 +1,5 @@
 import type { GoalHubTask, GoalReason, GoalRowStatus } from "@rakazo/contracts/fork";
+import { GOAL_ROW_STATUSES } from "@rakazo/contracts/fork";
 import { forkFocusBoardEnabled } from "@rakazo/core/fork";
 import type { GoalBoard } from "@rakazo/db/fork";
 import * as z from "zod";
@@ -29,8 +30,6 @@ const FocusListArgs = z
     limit: z.number().int().min(1).max(FOCUS_LIST_MAX_LIMIT).optional(),
   })
   .strict();
-
-const STATUSES: readonly GoalRowStatus[] = ["needs_you", "stalled", "waiting", "moving", "parked"];
 
 type BotRef = { id: string; name: string };
 type FocusGoal = {
@@ -106,7 +105,7 @@ export function focusListHandler(env: Env = process.env): ToolHandler {
 
     const names = new Map(board.bots.map((bot) => [bot.id, bot.name]));
     const botOf = (id: string): BotRef => ({ id, name: names.get(id) ?? "" });
-    const counts = Object.fromEntries(STATUSES.map((status) => [status, 0])) as Record<
+    const counts = Object.fromEntries(GOAL_ROW_STATUSES.map((status) => [status, 0])) as Record<
       GoalRowStatus,
       number
     >;

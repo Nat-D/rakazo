@@ -7,7 +7,7 @@ import type {
   GoalStatus,
   HubTaskState,
 } from "@rakazo/contracts/fork";
-import { GOAL_NUDGE_TRIGGER, GOAL_STATUSES } from "@rakazo/contracts/fork";
+import { GOAL_NUDGE_TRIGGER, GOAL_ROW_STATUSES, GOAL_STATUSES } from "@rakazo/contracts/fork";
 import { hubTaskIdsOf } from "./goal-links.js";
 
 export { GOAL_NUDGE_TRIGGER };
@@ -128,6 +128,14 @@ export const UNKNOWN_HUB_TASK: HubTaskStatus = {
 
 const hubStalled = (task: HubTaskStatus) => task.needsHumanReason === "stalled";
 
+/**
+ * A task that is over (D20): `done` (its PR merged or closed, or it had none) or `cancelled`. A
+ * `done` task the hub still calls merge-due has an open PR, so it is not over. A stale cache row
+ * is already `unknown` here, so it is never over.
+ */
+const hubTaskOver = (task: HubTaskStatus) =>
+  task.state === "cancelled" || (task.state === "done" && !task.mergeDue);
+
 /** The chip's extra word for a task, beside its state. */
 function hubFlag(task: HubTaskStatus): GoalHubTask["flag"] {
   if (hubStalled(task)) return "stalled";
@@ -142,7 +150,8 @@ const iso = (date: Date) => date.toISOString();
 /**
  * One goal's status at `now`. Only explicit waits are Needs you (D7): a run that ended with a
  * plain reply is progress, so a goal left open after "will continue" goes Stalled once nothing
- * will wake the bot. Rules run in order: Needs you, Moving, Waiting, then Stalled (or Parked).
+ * will wake the bot. Rules run in order: Needs you, Moving, Waiting, then Parked, Finished (every
+ * counted hub task done or cancelled, D20) or Stalled.
  */
 export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult {
   const { item, run } = input;
@@ -261,6 +270,9 @@ export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult 
   if (item.status === "parked") return result("parked", { kind: "parked" });
   const stalledOnHub = counted.find(hubStalled);
   if (stalledOnHub) return result("stalled", { kind: "hub_stalled", taskId: stalledOnHub.id });
+  // D20: nothing left to wait on. Never nudged; Nat or the bot closes the item.
+  if (counted.length > 0 && counted.every(hubTaskOver))
+    return result("finished", { kind: "hub_finished" });
   return result("stalled", { kind: "nothing_scheduled" });
 }
 
@@ -272,16 +284,41 @@ export function goalNudgeDue(
   return goal.status === "stalled" && !goal.nudgeOff && !!goal.nudgeAt && goal.nudgeAt <= now;
 }
 
+type HubChip = Pick<GoalHubTask, "state" | "fromNotes" | "flag" | "stale">;
+
+/**
+ * D20 read from a row's hub chips, as `goalStatus` counts them: an id from notes the hub does not
+ * know is ignored, a stale chip is unknown, and a merge-due or hub-stalled task is not over.
+ */
+function hubChipsOver(chips: readonly HubChip[]): boolean {
+  const counted = chips.filter(
+    (chip) => !chip.fromNotes || (chip.state !== "unknown" && !chip.stale),
+  );
+  return (
+    counted.length > 0 &&
+    counted.every(
+      (chip) => !chip.stale && !chip.flag && (chip.state === "done" || chip.state === "cancelled"),
+    )
+  );
+}
+
 /**
  * The status a served row has at `now`. A Waiting goal whose last timed wake has passed turns
- * Stalled without a server event (nothing fired for it), so clients never poll.
+ * Stalled without a server event (nothing fired for it), so clients never poll; Finished instead
+ * when every counted hub task is over (D20).
  */
 export function goalStatusAt<
-  T extends { status: GoalRowStatus; lapsesAt: string | null; itemStatus?: "open" | "parked" },
+  T extends {
+    status: GoalRowStatus;
+    lapsesAt: string | null;
+    itemStatus?: "open" | "parked";
+    hubTasks?: readonly HubChip[];
+  },
 >(goal: T, now: Date): GoalRowStatus {
   if (goal.status !== "waiting" || !goal.lapsesAt || Date.parse(goal.lapsesAt) > now.getTime())
     return goal.status;
-  return goal.itemStatus === "parked" ? "parked" : "stalled";
+  if (goal.itemStatus === "parked") return "parked";
+  return goal.hubTasks && hubChipsOver(goal.hubTasks) ? "finished" : "stalled";
 }
 
 /** Bot-level rows: a bot's active run that is attributed to no goal (never guessed onto one). */
@@ -305,15 +342,15 @@ export function botGoalRows(
   return [...rows.values()];
 }
 
-const RANK: Record<GoalRowStatus, number> = {
-  needs_you: 0,
-  stalled: 1,
-  waiting: 2,
-  moving: 3,
-  parked: 4,
-};
+const RANK = Object.fromEntries(GOAL_ROW_STATUSES.map((status, rank) => [status, rank])) as Record<
+  GoalRowStatus,
+  number
+>;
 
-/** Worst first (Needs you, Stalled, Waiting, Moving); within a status, oldest progress first. */
+/**
+ * Worst first (Needs you, Stalled, Waiting, Finished, Moving, Parked); within a status, oldest
+ * progress first.
+ */
 export function compareGoals(
   a: { status: GoalRowStatus; lastProgressAt: string },
   b: { status: GoalRowStatus; lastProgressAt: string },
@@ -334,7 +371,7 @@ export function summarizeGoalMarks(
   >;
   for (const mark of marks) {
     const status = goalStatusAt(mark, now);
-    if (status !== "parked") counts[status] += 1;
+    if (status !== "parked" && status !== "finished") counts[status] += 1;
   }
   return { worst: GOAL_STATUSES.find((status) => counts[status] > 0) ?? null, counts };
 }

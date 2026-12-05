@@ -584,6 +584,7 @@ onto goals.
 | **Needs you** | only an explicit wait. One of:<br>- a counted hub task has `needsHuman` (the hub's own Needs-you list shows it), unless its `needsHumanReason` is `stalled`. Hub state `needs_input` alone is not Needs you: with `waitingOn: agent` the owner bot answers first;<br>- the goal's run is `waiting_input` or `waiting_takeover`;<br>- the goal's run posted an `ask` block (an `ask_user` question or an approval card) that is still `pending` and not expired or dismissed                                                                                                                                                |
 | **Moving**    | a counted hub task has a running session; or the goal's run is queued, leased or running                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **Waiting**   | something will wake the bot. One of:<br>- an active routine whose id is in the item's notes (the existing convention), with `nextRunAt` in the future;<br>- a structured-linked hub task the hub will start by itself (`willStart`), timed by `waitUntil` only when the hub knows it (D6: ids from notes never count here);<br>- the goal's run delegated to another bot and the outcome is not back yet (`bot_message`, `botOutcomeReturnedAt` null);<br>- a running cloud agent with a follow-up, started by the goal's run;<br>- the goal's run is queued with a future `wakeAt`.<br>`wakesAt` is the earliest of these |
+| **Finished**  | the item is `open`, none of the above holds, and it has at least one counted hub task, every one of them `done` (without `mergeDue`) or `cancelled` (D20). Shown as "Finished? Close it", never nudged, never counted as Stalled                                                                                                                                                                                                                                                                                                                                                                                           |
 | **Stalled**   | the item is `open` and none of the above holds. This includes a goal whose last run simply ended with a reply                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 **A plain closing reply is progress, not a wait (D7).** When the goal's last run ended with bot text
@@ -1414,6 +1415,20 @@ touches and why, copied from the tables above.
     nudges.
 
 - **D17-D19** (bot read tool, decided by Nat on 5 Dec 2026): see [Part 5](#part-5-bot-read-tool-focus_list).
+- **D20. A goal whose hub work is over.** (Decided by Nat on 5 Dec 2026.) When a goal has at least
+  one counted hub task (structured links, or ids from notes the hub knows), every counted task is
+  `done` or `cancelled`, and nothing is scheduled (no Needs you, no Moving, no Waiting wake), the goal
+  shows **"Finished? Close it"** instead of Stalled and is never nudged automatically.
+  - A task is over only when its PR is merged or closed (hub state `done`) or it was `cancelled`. A
+    task with an open PR is `pr_open`, not `done`; as a guard, a `done` task the hub still calls
+    `mergeDue` does not count as over.
+  - Any counted task that is `pr_open`, `in_review`, `testing`, `queued`, `failed`, `unknown` or has a
+    stale cache row (read as `unknown`) keeps the goal Stalled exactly as before. Parked items stay
+    Parked; a hub task the hub lists as stalled stays Stalled.
+  - In code: the row status `finished` with reason `hub_finished`. Like `parked`, it is not a badge
+    status, so it is not counted in the board header, the badge, the bot menu or the nudge policy.
+    Rows rank it after Waiting and before Moving. `focus_list` reports it with its counts.
+  - No new close action: the bot or Nat completes the scratchpad item as usual.
 
 ## What changes for Nat in revision 2
 

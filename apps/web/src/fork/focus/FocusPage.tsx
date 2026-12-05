@@ -1,6 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { BotGoalRow, GoalRow, GoalRowStatus } from "@rakazo/contracts/fork";
-import { GOAL_STATUSES } from "@rakazo/contracts/fork";
+import { GOAL_ROW_STATUSES, GOAL_STATUSES } from "@rakazo/contracts/fork";
 import { compareGoals, goalStatusAt } from "@rakazo/core/fork";
 import {
   BotAvatar,
@@ -49,7 +49,7 @@ function groupByBot(goals: Shown[], botRows: BotGoalRow[]): BotGroup[] {
 }
 
 /** Worst first. */
-const ROW_ORDER: readonly GoalRowStatus[] = [...GOAL_STATUSES, "parked"];
+const ROW_ORDER: readonly GoalRowStatus[] = GOAL_ROW_STATUSES;
 
 /** A bot's worst status across its open goals and its bot row; parked when it has only parked ones. */
 function worstOf(rows: { status: GoalRowStatus }[]): GoalRowStatus {
