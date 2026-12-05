@@ -15,7 +15,8 @@ export const HUB_OBSERVER_MAX_IDS = 100;
 /** The most tasks one feed page returns. */
 export const HUB_OBSERVER_MAX_FEED_LIMIT = 200;
 
-const MAX_INT = 2_147_483_647;
+/** The change counter is stored as BIGINT and read as a number, so it must stay exact. */
+const MAX_CHANGE_SEQ = Number.MAX_SAFE_INTEGER;
 const nullable = <T extends z.ZodType>(schema: T) => schema.nullable().catch(null);
 const bool = z.boolean().catch(false);
 const nullableBool = nullable(z.boolean());
@@ -86,7 +87,7 @@ export const HubObserverTaskSchema = z.object({
   lastProgressAt: isoOrNull,
   updatedAt: isoOrNull,
   /** The observer's change counter (not `seq`). Absent on an unknown id from a batch read. */
-  changeSeq: nullable(z.number().int().nonnegative().max(MAX_INT)),
+  changeSeq: nullable(z.number().int().nonnegative().max(MAX_CHANGE_SEQ)),
   url: nullable(z.string().max(2_048)),
 });
 export type HubObserverTask = z.output<typeof HubObserverTaskSchema>;
@@ -105,7 +106,7 @@ export const HubObserverFeedSchema = z.object({
 export const HubTaskChangedEventSchema = z.object({
   type: z.literal("task.changed"),
   id: z.string().regex(HUB_TASK_ID_PATTERN),
-  changeSeq: z.number().int().nonnegative().max(MAX_INT),
+  changeSeq: z.number().int().nonnegative().max(MAX_CHANGE_SEQ),
   updatedAt: z.string().max(64).optional(),
 });
 export type HubTaskChangedEvent = z.output<typeof HubTaskChangedEventSchema>;

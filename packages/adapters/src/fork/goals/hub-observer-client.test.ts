@@ -168,6 +168,20 @@ describe("hub observer client", () => {
     expect(hub.calls).toHaveLength(7);
   });
 
+  it("tells how many calls the local bucket allows without spending one", async () => {
+    let now = 0;
+    const hub = fakeHub(() => json({ tasks: [], cursor: "c", more: false }));
+    const client = createHubObserverClient(CONFIG, { fetch: hub.fetch, now: () => now });
+    for (let call = 0; call < 4; call += 1) await client.readFeed("c");
+    expect(client.availableTokens()).toBe(1);
+    expect(client.availableTokens()).toBe(1);
+    await client.readFeed("c");
+    expect(client.availableTokens()).toBe(0);
+    now += 45_000;
+    expect(client.availableTokens()).toBe(1);
+    expect(hub.calls).toHaveLength(5);
+  });
+
   it("times out a hub that does not answer", async () => {
     const fetch = ((_url: URL, init?: RequestInit) =>
       new Promise((_resolve, reject) =>

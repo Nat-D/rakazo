@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { AppHandles } from "../app.js";
 import { createApp } from "../app.js";
 import { loadEnv } from "../env.js";
+import { stubForkRawRouteEnv } from "../fork/fork-raw-routes.test-support.js"; // fork: focus board
 import { anonymousRequests, rawRoutes, systemContextRoutes } from "./raw-routes.test-support.js";
 import { SESSIONLESS_ROUTES } from "./sessionless-routes.js";
 
@@ -19,6 +20,7 @@ describe.skipIf(!databaseUrl)("raw routes", () => {
   const stubMeetingEnv = () => {
     vi.stubEnv("MEETING_PROVIDER", "emulator");
     vi.stubEnv("MEETING_PUBLIC_ORIGIN", "https://meetings.example.test");
+    stubForkRawRouteEnv(); // fork: focus board
   };
   beforeEach(stubMeetingEnv);
 

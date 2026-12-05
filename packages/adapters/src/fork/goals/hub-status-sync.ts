@@ -1,6 +1,8 @@
 import type { HubObserverTask } from "@rakazo/contracts/fork";
+import { HUB_OBSERVER_MAX_IDS } from "@rakazo/contracts/fork";
 import type { HubObserverConfig } from "@rakazo/core/fork";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
+import type { CachedHubTaskKey } from "@rakazo/db/fork";
 import {
   hubTaskStatusRow,
   pruneHubTaskStatuses,
@@ -34,8 +36,17 @@ export const MAX_ID_BATCHES_PER_PASS = 10;
 export const MAX_FEED_PAGES_PER_PASS = 10;
 /** The poll runs every 45 s at most (H5). */
 export const HUB_POLL_INTERVAL_MS = 45_000;
-/** A task in one of these states does not change by itself, so it alone keeps no poll going. */
-const FINAL_STATES = new Set(["done", "cancelled"]);
+/**
+ * A task the hub answered `unknown` for is read again after this long, doubling with each
+ * unknown answer up to the cap, so a permanently unknown id does not drain the bucket.
+ */
+export const UNKNOWN_RETRY_BASE_MS = 2 * HUB_POLL_INTERVAL_MS;
+export const UNKNOWN_RETRY_MAX_MS = 30 * 60_000;
+/** A task in one of these states does not change by itself, so it alone keeps no feed read. */
+const SETTLED_STATES = new Set(["done", "cancelled", "unknown"]);
+
+/** How many unknown answers in a row each task got; the reconciler keeps it between passes. */
+export type UnknownMisses = Map<string, number>;
 
 /**
  * Part 4 hook: after hub status changed in these Spaces, the nudge checks of their bots are
@@ -71,46 +82,87 @@ const chunk = <T>(items: readonly T[], size: number) =>
 
 function logHubError(step: string, error: unknown): void {
   if (error instanceof HubObserverError) {
-    // A 429 is expected now and then; the next pass waits for it.
-    if (error.kind === "rate_limited") return;
+    if (error.kind === "rate_limited") {
+      // Expected now and then: what was not read stays pending for the next pass.
+      getLogger().info("fork.hub_observer_deferred", { step, status: error.status });
+      return;
+    }
     getLogger().warn("fork.hub_observer_failed", { step, kind: error.kind, status: error.status });
     return;
   }
   getLogger().error(`fork.hub_observer ${step}`, error);
 }
 
+const unknownRetryMs = (misses: number) =>
+  Math.min(UNKNOWN_RETRY_BASE_MS * 2 ** Math.max(misses - 1, 0), UNKNOWN_RETRY_MAX_MS);
+
 /**
- * One poll pass, the fallback beside pushes. Reads the change feed from the stored cursor, then
- * reads tasks that goals newly link to in batches, within the hub's call budget. It does nothing
- * while no open or parked goal links a task that can still change.
+ * The ids to read by id this pass: linked tasks with no cache row for some Space that links them
+ * first, then tasks cached as unknown whose retry is due.
  */
-export async function reconcileHubTaskStatuses(deps: HubSyncDeps): Promise<void> {
+function idsToRead(
+  linked: ReadonlyMap<string, ReadonlySet<string>>,
+  cached: readonly CachedHubTaskKey[],
+  misses: UnknownMisses,
+  now: number,
+): string[] {
+  const rows = new Map(cached.map((row) => [`${row.spaceId} ${row.taskId}`, row]));
+  const uncached: string[] = [];
+  const unknown: string[] = [];
+  for (const [taskId, spaces] of linked) {
+    const own = [...spaces].map((space) => rows.get(`${space} ${taskId}`));
+    if (own.some((row) => !row)) uncached.push(taskId);
+    else if (own.some((row) => row!.state === "unknown")) {
+      const readAt = Math.min(...own.map((row) => row!.fetchedAt.getTime()));
+      if (now - readAt >= unknownRetryMs(misses.get(taskId) ?? 1)) unknown.push(taskId);
+    }
+  }
+  return [...uncached, ...unknown];
+}
+
+/**
+ * One poll pass, the fallback beside pushes. Tasks goals newly link, and unknown ones whose retry
+ * is due, are read by id first, since nothing else will read them. Then, if the hub's call budget
+ * still allows, the change feed is read from the stored cursor, but only while a linked task can
+ * still change by itself. What the budget does not allow stays pending for the next pass.
+ */
+export async function reconcileHubTaskStatuses(
+  deps: HubSyncDeps,
+  misses: UnknownMisses = new Map(),
+): Promise<void> {
+  const now = deps.now?.() ?? new Date();
   const linked = await readLinkedHubTasks(deps.prisma);
   await pruneHubTaskStatuses(deps.prisma, linked);
-  const cached = await readCachedHubTaskKeys(deps.prisma);
-  const cachedPairs = new Set(cached.map((row) => `${row.spaceId} ${row.taskId}`));
-  const newIds = [...linked]
-    .filter(([taskId, spaces]) =>
-      [...spaces].some((space) => !cachedPairs.has(`${space} ${taskId}`)),
-    )
-    .map(([taskId]) => taskId);
-  const states = await deps.prisma.forkHubTaskStatus.findMany({
-    where: { state: { notIn: [...FINAL_STATES] } },
-    select: { taskId: true },
-    distinct: ["taskId"],
-  });
-  const changing = states.some((row) => linked.has(row.taskId));
-  if (!changing && newIds.length === 0) return;
+  for (const taskId of misses.keys()) if (!linked.has(taskId)) misses.delete(taskId);
+  const pending = idsToRead(
+    linked,
+    await readCachedHubTaskKeys(deps.prisma),
+    misses,
+    now.getTime(),
+  );
 
-  if (changing) await readFeed(deps, linked);
-  for (const ids of chunk(newIds, 100).slice(0, MAX_ID_BATCHES_PER_PASS)) {
+  for (const ids of chunk(pending, HUB_OBSERVER_MAX_IDS).slice(0, MAX_ID_BATCHES_PER_PASS)) {
+    if (deps.client.availableTokens() < 1) {
+      getLogger().info("fork.hub_observer_deferred", { step: "batch read" });
+      return;
+    }
+    let tasks: HubObserverTask[];
     try {
-      await applyHubTasks(deps, await deps.client.readTasks(ids), linked);
+      tasks = await deps.client.readTasks(ids);
     } catch (error) {
       logHubError("batch read", error);
       return;
     }
+    for (const task of tasks)
+      if (task.state === "unknown") misses.set(task.id, (misses.get(task.id) ?? 0) + 1);
+      else misses.delete(task.id);
+    await applyHubTasks(deps, tasks, linked);
   }
+
+  const changing = (await readCachedHubTaskKeys(deps.prisma)).some(
+    (row) => !SETTLED_STATES.has(row.state) && linked.get(row.taskId)?.has(row.spaceId),
+  );
+  if (changing && deps.client.availableTokens() >= 1) await readFeed(deps, linked);
 }
 
 async function readFeed(
@@ -134,7 +186,9 @@ async function readFeed(
     }
     await applyHubTasks(deps, result.tasks, linked);
     cursor = result.cursor;
-    await saveHubFeedCursor(deps.prisma, cursor);
+    // Read to its end, the feed confirms every cached row it did not change.
+    const readAt = result.more ? undefined : (deps.now?.() ?? new Date());
+    await saveHubFeedCursor(deps.prisma, cursor, readAt);
     if (!result.more) return;
   }
 }
@@ -142,12 +196,13 @@ async function readFeed(
 /** The pass, gated to once per 45 s and skipped while the hub asked to wait. */
 export function createHubStatusReconciler(deps: HubSyncDeps): () => Promise<void> {
   let lastRun: number | undefined;
+  const misses: UnknownMisses = new Map();
   return async () => {
     const now = (deps.now?.() ?? new Date()).getTime();
     if (lastRun !== undefined && now - lastRun < HUB_POLL_INTERVAL_MS) return;
     const blocked = deps.client.blockedUntil();
     if (blocked && blocked.getTime() > now) return;
     lastRun = now;
-    await reconcileHubTaskStatuses(deps);
+    await reconcileHubTaskStatuses(deps, misses);
   };
 }

@@ -35,7 +35,26 @@ export type HubTaskStatus = {
   gateRunning: number;
   lastProgressAt: Date | null;
   url: string | null;
+  /** When the hub last confirmed this status (a read of the task, or a complete feed read). */
+  confirmedAt?: Date | null;
 };
+
+/**
+ * A cached status the hub has not confirmed for this long counts as unknown: while the hub is
+ * unreachable, a last-seen `running` or `willStart` must not keep a goal Moving or Waiting.
+ */
+export const HUB_STATUS_STALE_MS = 15 * 60_000;
+/** States a task does not leave by itself; their cache rows never go stale. */
+const SETTLED_HUB_STATES = new Set<HubTaskState>(["done", "cancelled", "unknown"]);
+
+/** Whether a cached status is too old to count at `now`. */
+export function hubStatusStale(task: HubTaskStatus, now: Date): boolean {
+  return (
+    !SETTLED_HUB_STATES.has(task.state) &&
+    !!task.confirmedAt &&
+    now.getTime() - task.confirmedAt.getTime() > HUB_STATUS_STALE_MS
+  );
+}
 
 /** The run a goal is attributed to: its `lastRunId`, or the nudge that started it. */
 export type GoalRun = {
@@ -115,20 +134,29 @@ const iso = (date: Date) => date.toISOString();
 export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult {
   const { item, run } = input;
   const found = hubTaskIdsOf(item, input.links);
-  const tasks = found.ids.map((id) => ({
+  const cached = found.ids.map((id) => {
+    const status = input.hubStatuses.get(id);
+    return { id, status, stale: !!status && hubStatusStale(status, now) };
+  });
+  const tasks = cached.map(({ id, status, stale }) => ({
     id,
-    ...(input.hubStatuses.get(id) ?? UNKNOWN_HUB_TASK),
+    ...(status && !stale ? status : UNKNOWN_HUB_TASK),
   }));
   // An id read from notes counts only when the hub knows it: a quoted example cannot change a goal.
   const counted = tasks.filter((task) => !found.fromNotes || task.state !== "unknown");
   // Only structured links can say something will wake the bot (D6): a note is only a guess.
   const linked = found.fromNotes ? [] : counted;
-  const hubTasks = tasks.map((task) => ({
-    id: task.id,
-    state: task.state,
-    fromNotes: found.fromNotes,
-    flag: hubFlag(task),
-  }));
+  // A stale chip keeps its last-seen state, marked stale, so Nat sees what the hub said last.
+  const hubTasks = cached.map(({ id, status, stale }) => {
+    const shown = status ?? UNKNOWN_HUB_TASK;
+    return {
+      id,
+      state: shown.state,
+      fromNotes: found.fromNotes,
+      flag: stale ? null : hubFlag(shown),
+      ...(stale ? { stale: true } : {}),
+    };
+  });
 
   let lastProgressAt = item.updatedAt;
   if (run?.completedAt && run.trigger !== GOAL_NUDGE_TRIGGER)

@@ -6,6 +6,7 @@ import { runAsSystem, runAsTenant } from "../../database/row-security.js";
 import {
   hubTaskStatusRow,
   pruneHubTaskStatuses,
+  readCachedHubTaskKeys,
   readHubFeedCursor,
   readHubTaskStatuses,
   saveHubFeedCursor,
@@ -110,7 +111,25 @@ describePostgres("fork hub status cache (PostgreSQL)", () => {
         where: { spaceId_taskId: { spaceId: ids.spaceId, taskId: "T-201" } },
       }),
     );
-    expect(stored).toMatchObject({ state: "unknown", changeSeq: 8, runningSessions: 0 });
+    expect(stored).toMatchObject({ state: "unknown", changeSeq: 8n, runningSessions: 0 });
+  });
+
+  it("keeps a changeSeq past 32 bits exact and orders by it", async () => {
+    const big = 2 ** 40;
+    await save(ids.spaceId, { id: "T-501", state: "running", changeSeq: big });
+    expect(await save(ids.spaceId, { id: "T-501", state: "queued", changeSeq: big - 1 })).toEqual(
+      new Set(),
+    );
+    const [key] = await system(() => readCachedHubTaskKeys(prisma, ["T-501"]));
+    expect(key).toMatchObject({ state: "running", changeSeq: big });
+  });
+
+  it("confirms a cached row with a later complete feed read", async () => {
+    await save(ids.spaceId, { id: "T-601", state: "running", changeSeq: 1 });
+    const later = new Date(Date.now() + 60_000);
+    await system(() => saveHubFeedCursor(prisma, "c", later));
+    const cached = await system(() => readHubTaskStatuses(prisma, ids.spaceId, ["T-601"]));
+    expect(cached.get("T-601")?.confirmedAt).toEqual(later);
   });
 
   it("shows a Space only its own cached rows", async () => {
@@ -130,6 +149,8 @@ describePostgres("fork hub status cache (PostgreSQL)", () => {
           ["T-101", new Set([ids.spaceId])],
           ["T-201", new Set([ids.spaceId])],
           ["T-301", new Set([ids.otherSpaceId])],
+          ["T-501", new Set([ids.spaceId])],
+          ["T-601", new Set([ids.spaceId])],
         ]),
       ),
     );
@@ -140,7 +161,13 @@ describePostgres("fork hub status cache (PostgreSQL)", () => {
         orderBy: { taskId: "asc" },
       }),
     );
-    expect(left.map((entry) => entry.taskId)).toEqual(["T-101", "T-201", "T-301"]);
+    expect(left.map((entry) => entry.taskId)).toEqual([
+      "T-101",
+      "T-201",
+      "T-301",
+      "T-501",
+      "T-601",
+    ]);
   });
 
   it("stores the feed cursor verbatim", async () => {

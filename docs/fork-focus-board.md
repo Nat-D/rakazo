@@ -14,7 +14,7 @@ repository. This page lists names only.
 - Hub status needs `FORK_FOCUS_BOARD=on` and both `HUB_OBSERVER_URL` and `HUB_OBSERVER_TOKEN`. Without
   them, hub chips on the board say "unknown".
 - With all three hub variables set, the hub pushes to `POST /api/v1/integrations/hub/events` on the
-  API's own port (3100) over the tailnet. The public inbound listener never serves that path, and no
+  API's own listener (`API_PORT`, 3100), over the tailnet through the web server's `/api` proxy. The public inbound listener never serves that path, and no
   public ingress is needed.
 - A misconfigured value is logged by its variable name, never its value, and that part stays off.
 - Changes take effect when the service restarts.

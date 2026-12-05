@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { HubPushReader } from "@rakazo/adapters/fork";
+import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
@@ -87,6 +88,28 @@ describe("hub events route", () => {
     expect(again.status).toBe(200);
     expect(await again.json()).toEqual({ ok: true, duplicate: true });
     expect(reader.accept).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a duplicate that arrives while the first is still being accepted", async () => {
+    const held = deferred<"queued">();
+    const reader = { accept: vi.fn(() => held.promise), settled: async () => {} };
+    const { app } = routes(ENV, reader as never);
+    const first = app.request(push());
+    await vi.waitFor(() => expect(reader.accept).toHaveBeenCalledTimes(1));
+    const again = await app.request(push());
+    expect(await again.json()).toEqual({ ok: true, duplicate: true });
+    held.resolve("queued");
+    expect((await first).status).toBe(202);
+    expect(reader.accept).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a retry of a push whose accept failed", async () => {
+    const reader = fakeReader();
+    reader.accept.mockRejectedValueOnce(new Error("database unavailable"));
+    const { app } = routes(ENV, reader);
+    expect((await app.request(push())).status).toBe(500);
+    expect((await app.request(push())).status).toBe(202);
+    expect(reader.accept).toHaveBeenCalledTimes(2);
   });
 
   it("refuses a body over 16 KiB before checking anything", async () => {

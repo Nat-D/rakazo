@@ -17,7 +17,7 @@ CREATE TABLE "fork_hub_task_statuses" (
   "gate" JSONB,
   "lastProgressAt" TIMESTAMP(3),
   "hubUpdatedAt" TIMESTAMP(3),
-  "changeSeq" INTEGER,
+  "changeSeq" BIGINT,
   "url" TEXT,
   "fetchedAt" TIMESTAMP(3) NOT NULL,
   PRIMARY KEY ("spaceId", "taskId")
@@ -34,5 +34,6 @@ CREATE POLICY fork_hub_task_statuses_system ON "fork_hub_task_statuses"
 CREATE TABLE "fork_hub_observer_state" (
   "id" TEXT NOT NULL PRIMARY KEY,
   "cursor" TEXT,
+  "feedReadAt" TIMESTAMP(3),
   "updatedAt" TIMESTAMP(3) NOT NULL
 );

@@ -1,9 +1,18 @@
 import { HubObserverTaskSchema } from "@rakazo/contracts/fork";
 import { describe, expect, it, vi } from "vitest";
 import type { HubFeedPage, HubObserverClient } from "./hub-observer-client.js";
-import { HubObserverError } from "./hub-observer-client.js";
+import {
+  createHubObserverClient,
+  HUB_OBSERVER_BUCKET,
+  HubObserverError,
+} from "./hub-observer-client.js";
 import { createHubPushReader } from "./hub-push.js";
-import { createHubStatusReconciler, reconcileHubTaskStatuses } from "./hub-status-sync.js";
+import {
+  createHubStatusReconciler,
+  HUB_POLL_INTERVAL_MS,
+  MAX_FEED_PAGES_PER_PASS,
+  reconcileHubTaskStatuses,
+} from "./hub-status-sync.js";
 import { fakeHubDb } from "./hub-sync.test-support.js";
 
 const CONFIG = {
@@ -14,19 +23,23 @@ const CONFIG = {
 const task = (input: Record<string, unknown>) => HubObserverTaskSchema.parse(input);
 
 function fakeClient(answers: {
-  tasks?: (ids: readonly string[]) => Record<string, unknown>[];
+  tasks?: (ids: readonly string[]) => Record<string, unknown>[] | Error;
   feed?: (cursor: string | null) => HubFeedPage | Error;
+  tokens?: () => number;
 }) {
   const client = {
-    readTasks: vi.fn(async (ids: readonly string[]) =>
-      (answers.tasks?.(ids) ?? ids.map((id) => ({ id, state: "unknown" }))).map(task),
-    ),
+    readTasks: vi.fn(async (ids: readonly string[]) => {
+      const answer = answers.tasks?.(ids) ?? ids.map((id) => ({ id, state: "unknown" }));
+      if (answer instanceof Error) throw answer;
+      return answer.map(task);
+    }),
     readFeed: vi.fn(async (cursor: string | null) => {
       const page = answers.feed?.(cursor) ?? { tasks: [], cursor: "c", more: false };
       if (page instanceof Error) throw page;
       return page;
     }),
     blockedUntil: () => null,
+    availableTokens: answers.tokens ?? (() => 5),
   };
   return client satisfies HubObserverClient;
 }
@@ -57,7 +70,7 @@ describe("hub status poll", () => {
 
     expect(client.readTasks).toHaveBeenCalledWith(["T-1"]);
     expect(db.statuses).toMatchObject([
-      { spaceId: "space-1", taskId: "T-1", state: "running", changeSeq: 3 },
+      { spaceId: "space-1", taskId: "T-1", state: "running", changeSeq: 3n },
     ]);
     expect(signal.published).toEqual([["space-1", "goals"]]);
   });
@@ -95,7 +108,7 @@ describe("hub status poll", () => {
     ]);
     expect(db.state.cursor).toBe("c+d");
     // A task no goal links is not cached.
-    expect(db.statuses).toMatchObject([{ taskId: "T-1", state: "running", changeSeq: 5 }]);
+    expect(db.statuses).toMatchObject([{ taskId: "T-1", state: "running", changeSeq: 5n }]);
   });
 
   it("ignores a feed entry older than the cached one", async () => {
@@ -125,7 +138,7 @@ describe("hub status poll", () => {
       }),
     });
     await reconcileHubTaskStatuses({ ...db, client, config: CONFIG });
-    expect(db.statuses).toMatchObject([{ state: "unknown", changeSeq: 3 }]);
+    expect(db.statuses).toMatchObject([{ state: "unknown", changeSeq: 3n }]);
   });
 
   it("starts the feed again from the beginning after a cursor reset (410)", async () => {
@@ -147,7 +160,7 @@ describe("hub status poll", () => {
   it("runs at most once per 45 s", async () => {
     let now = 0;
     const db = fakeHubDb(linkedGoal);
-    const client = fakeClient({});
+    const client = fakeClient({ tasks: () => [{ id: "T-1", state: "running", changeSeq: 1 }] });
     const pass = createHubStatusReconciler({
       ...db,
       client,
@@ -156,12 +169,165 @@ describe("hub status poll", () => {
     });
     const calls = () => client.readTasks.mock.calls.length + client.readFeed.mock.calls.length;
     await pass();
+    const first = calls();
     now += 44_000;
     await pass();
-    expect(calls()).toBe(1);
+    expect(calls()).toBe(first);
     now += 1_000;
     await pass();
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(first + 1);
+  });
+
+  it("reads a newly linked task within two passes while the feed spends one token a pass", async () => {
+    let now = Date.UTC(2026, 11, 5, 12);
+    const seed = {
+      items: [{ id: "item-1", spaceId: "space-1" }],
+      links: [{ itemId: "item-1", hubTaskIds: ["T-1"] }],
+    };
+    const db = fakeHubDb(seed);
+    db.statuses.push({
+      spaceId: "space-1",
+      taskId: "T-1",
+      state: "running",
+      changeSeq: 1,
+      fetchedAt: new Date(now),
+    });
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const ids = url.searchParams.get("ids");
+      const body = ids
+        ? { tasks: ids.split(",").map((id) => ({ id, state: "queued", changeSeq: 2 })) }
+        : { tasks: [], cursor: "c", more: false };
+      return new Response(JSON.stringify(body), {
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const client = createHubObserverClient(CONFIG, {
+      fetch: fetch as unknown as typeof globalThis.fetch,
+      now: () => now,
+    });
+    // Spend the whole bucket, so from here on each pass earns exactly one token.
+    for (let call = 0; call < HUB_OBSERVER_BUCKET.capacity; call += 1) await client.readFeed(null);
+    const pass = createHubStatusReconciler({
+      ...db,
+      client,
+      config: CONFIG,
+      now: () => new Date(now),
+    });
+    const next = async () => {
+      now += HUB_POLL_INTERVAL_MS;
+      await pass();
+    };
+    await next();
+    await next();
+    const feedCalls = () =>
+      fetch.mock.calls.filter(([url]) => String(url).includes("changed_since"));
+    expect(feedCalls()).toHaveLength(HUB_OBSERVER_BUCKET.capacity + 2);
+
+    seed.items.push({ id: "item-2", spaceId: "space-1" });
+    seed.links.push({ itemId: "item-2", hubTaskIds: ["T-2"] });
+    await next();
+    await next();
+    expect(db.statuses.find((row) => row.taskId === "T-2")).toMatchObject({ state: "queued" });
+  });
+
+  it("keeps ids the local bucket refused pending, and reads them on the next pass", async () => {
+    const db = fakeHubDb(linkedGoal);
+    let tokens = 0;
+    const client = fakeClient({
+      tokens: () => tokens,
+      tasks: () => [{ id: "T-1", state: "running", changeSeq: 2 }],
+    });
+    await reconcileHubTaskStatuses({ ...db, client, config: CONFIG });
+    expect(client.readTasks).not.toHaveBeenCalled();
+    expect(client.readFeed).not.toHaveBeenCalled();
+
+    tokens = 1;
+    await reconcileHubTaskStatuses({ ...db, client, config: CONFIG });
+    expect(db.statuses).toMatchObject([{ taskId: "T-1", state: "running" }]);
+  });
+
+  it("retries a batch the hub refused with a 429 on the next pass", async () => {
+    const db = fakeHubDb(linkedGoal);
+    let refuse = true;
+    const client = fakeClient({
+      tasks: () =>
+        refuse
+          ? new HubObserverError("rate_limited", 429, 1_000)
+          : [{ id: "T-1", state: "running", changeSeq: 2 }],
+    });
+    await reconcileHubTaskStatuses({ ...db, client, config: CONFIG });
+    expect(db.statuses).toEqual([]);
+    refuse = false;
+    await reconcileHubTaskStatuses({ ...db, client, config: CONFIG });
+    expect(db.statuses).toMatchObject([{ taskId: "T-1", state: "running" }]);
+  });
+
+  it("reads no feed for a task cached as unknown, and reads it by id again with backoff", async () => {
+    let now = Date.UTC(2026, 11, 5, 12);
+    const db = fakeHubDb(linkedGoal);
+    const client = fakeClient({});
+    const misses = new Map<string, number>();
+    const pass = async (after: number) => {
+      now += after;
+      await reconcileHubTaskStatuses(
+        { ...db, client, config: CONFIG, now: () => new Date(now) },
+        misses,
+      );
+    };
+    await pass(0);
+    expect(db.statuses).toMatchObject([{ taskId: "T-1", state: "unknown" }]);
+    // The first retry waits two poll intervals, the next four.
+    await pass(HUB_POLL_INTERVAL_MS);
+    expect(client.readTasks).toHaveBeenCalledTimes(1);
+    await pass(HUB_POLL_INTERVAL_MS);
+    expect(client.readTasks).toHaveBeenCalledTimes(2);
+    await pass(2 * HUB_POLL_INTERVAL_MS);
+    expect(client.readTasks).toHaveBeenCalledTimes(2);
+    await pass(2 * HUB_POLL_INTERVAL_MS);
+    expect(client.readTasks).toHaveBeenCalledTimes(3);
+    expect(client.readFeed).not.toHaveBeenCalled();
+  });
+
+  it("records a feed read to its end, which confirms the rows it did not change", async () => {
+    const now = new Date(Date.UTC(2026, 11, 5, 12));
+    const db = fakeHubDb(linkedGoal);
+    db.statuses.push({ spaceId: "space-1", taskId: "T-1", state: "running", changeSeq: 1 });
+    const client = fakeClient({ feed: () => ({ tasks: [], cursor: "c", more: false }) });
+    await reconcileHubTaskStatuses({ ...db, client, config: CONFIG, now: () => now });
+    expect(db.state.feedReadAt).toEqual(now);
+  });
+
+  it("does not record a feed read that stopped with pages left", async () => {
+    const db = fakeHubDb(linkedGoal);
+    db.statuses.push({ spaceId: "space-1", taskId: "T-1", state: "running", changeSeq: 1 });
+    const client = fakeClient({ feed: () => ({ tasks: [], cursor: "c", more: true }) });
+    await reconcileHubTaskStatuses({ ...db, client, config: CONFIG });
+    expect(client.readFeed).toHaveBeenCalledTimes(MAX_FEED_PAGES_PER_PASS);
+    expect(db.state.feedReadAt).toBeNull();
+  });
+
+  it("keeps a change counter past 32 bits exact and orders by it", async () => {
+    const db = fakeHubDb(linkedGoal);
+    const big = 2 ** 40;
+    db.statuses.push({
+      spaceId: "space-1",
+      taskId: "T-1",
+      state: "running",
+      changeSeq: BigInt(big),
+    });
+    const client = fakeClient({
+      feed: () => ({
+        tasks: [
+          task({ id: "T-1", state: "queued", changeSeq: big - 1 }),
+          task({ id: "T-1", state: "done", changeSeq: big + 1 }),
+        ],
+        cursor: "c",
+        more: false,
+      }),
+    });
+    await reconcileHubTaskStatuses({ ...db, client, config: CONFIG });
+    expect(db.statuses).toMatchObject([{ state: "done", changeSeq: BigInt(big + 1) }]);
   });
 });
 
@@ -181,7 +347,7 @@ describe("hub push reader", () => {
     expect(await reader.accept({ type: "task.changed", id: "T-1", changeSeq: 5 })).toBe("queued");
     await reader.settled();
     expect(client.readTasks).toHaveBeenCalledWith(["T-1"], { credited: true });
-    expect(db.statuses).toMatchObject([{ state: "running", changeSeq: 5 }]);
+    expect(db.statuses).toMatchObject([{ state: "running", changeSeq: 5n }]);
     expect(signal.published).toEqual([["space-1", "goals"]]);
   });
 

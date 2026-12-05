@@ -62,6 +62,18 @@ const HOOKS = [
     "apps/api/src/webhooks/webhook.ts",
     /^\s*forkMountHubEvents\(app, deps\); \/\/ fork: focus board/m,
   ],
+  [
+    "apps/api/src/http/sessionless-routes.ts",
+    /^\s*\.\.\.FORK_SESSIONLESS_ROUTES, \/\/ fork: focus board$/m,
+  ],
+  [
+    "apps/api/src/http/inbound-ingress.test.ts",
+    /&&\s*!\(key in FORK_SESSIONLESS_ROUTES\), \/\/ fork: focus board/,
+  ],
+  [
+    "apps/api/src/http/raw-routes.postgres.test.ts",
+    /^\s*stubForkRawRouteEnv\(\); \/\/ fork: focus board$/m,
+  ],
 ];
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");

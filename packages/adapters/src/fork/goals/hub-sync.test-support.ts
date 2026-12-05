@@ -9,10 +9,11 @@ function matches(row: Record<string, unknown>, where: Where | undefined): boolea
     if (key === "OR") return (condition as Where[]).some((part) => matches(row, part));
     const value = row[key];
     if (condition && typeof condition === "object" && !Array.isArray(condition)) {
-      const c = condition as { in?: unknown[]; notIn?: unknown[]; lte?: number };
+      const c = condition as { in?: unknown[]; notIn?: unknown[]; lte?: number | bigint };
       if (c.in) return c.in.includes(value);
       if (c.notIn) return !c.notIn.includes(value);
-      if (c.lte !== undefined) return typeof value === "number" && value <= c.lte;
+      if (c.lte !== undefined)
+        return (typeof value === "number" || typeof value === "bigint") && value <= c.lte;
     }
     return (value ?? null) === (condition ?? null);
   });
@@ -27,7 +28,7 @@ export function fakeHubDb(seed: {
   links?: { itemId: string; hubTaskIds: string[] }[];
 }) {
   const statuses: Row[] = [];
-  const state = { cursor: null as string | null };
+  const state = { cursor: null as string | null, feedReadAt: null as Date | null };
   const prisma = {
     scratchpadItem: {
       findMany: async () => (seed.items ?? []).map((item) => ({ title: "", notes: "", ...item })),
@@ -53,9 +54,9 @@ export function fakeHubDb(seed: {
       },
     },
     forkHubObserverState: {
-      findUnique: async () => ({ cursor: state.cursor }),
-      upsert: async ({ update }: { update: { cursor: string | null } }) => {
-        state.cursor = update.cursor;
+      findUnique: async () => ({ ...state }),
+      upsert: async ({ update }: { update: Partial<typeof state> }) => {
+        Object.assign(state, update);
         return {};
       },
     },

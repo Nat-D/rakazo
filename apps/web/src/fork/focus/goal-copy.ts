@@ -42,6 +42,8 @@ export function useGoalCopy() {
     status,
     hubState,
     hubFlag,
+    /** The hub has not confirmed this state lately, so the goal's status ignores it. */
+    hubStale: t`out of date`,
     reason(reason: GoalReason, shown: GoalRowStatus): string {
       // A wait that lapsed without anything firing: nothing is left to wake the bot.
       if (shown === "stalled" && reason.kind === "hub_stalled")

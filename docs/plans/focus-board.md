@@ -657,7 +657,7 @@ path, with polling as the fallback. This section follows the hub's observer cont
 - `runningSessions` (the task's own running sessions), `gateOk`, `gateRunning` (running review or test
   tasks of its gate), `gate` (per-PR flags, tier and the hub's `why` codes, and the gate's task ids and
   states);
-- `lastProgressAt`, `hubUpdatedAt`, `changeSeq`, `url`, `fetchedAt`.
+- `lastProgressAt`, `hubUpdatedAt`, `changeSeq` (BIGINT), `url`, `fetchedAt`.
 
 It holds ids, states and flags only. There is no task text, prompt or log. The H3 cursor is stored
 verbatim in a one-row install table, `fork_hub_observer_state`. A write never replaces a row with a
@@ -678,8 +678,9 @@ lower `changeSeq`, because pushes and pages can arrive out of order.
 **Push.** The hub POSTs a content-free `task.changed` event to a new route,
 `POST /api/v1/integrations/hub/events` (`apps/api/src/fork/hub-events-route.ts`).
 
-- **Which listener.** The route is served by the internal API listener only (3100, reached over the
-  tailnet). It is not an inbound delivery route, so the public 3101 `inboundOnly` listener
+- **Which listener.** The route is served by the internal API listener only (`API_PORT`, 3100, bound
+  to `API_HOST`, loopback by default). On the VM the hub reaches it over the tailnet through the web
+  server's `/api` proxy, which Tailscale Serve publishes. It is not an inbound delivery route, so the public 3101 `inboundOnly` listener
   (`apps/api/src/index.ts:42`) answers it with a 404. It needs no Funnel.
 - **When it exists.** Only with `FORK_FOCUS_BOARD=on` and all three hub variables set. Otherwise it is
   not mounted at all.
@@ -687,7 +688,8 @@ lower `changeSeq`, because pushes and pages can arrive out of order.
   - caps the body at 16 KiB;
   - verifies the Standard Webhooks signature with `HUB_OBSERVER_WEBHOOK_SECRET`, using the verifier
     Rakazo already uses for Lead webhooks, which also refuses a timestamp more than 5 minutes off;
-  - deduplicates on `webhook-id` (stable across the hub's retries);
+  - deduplicates on `webhook-id` (stable across the hub's retries), marking the id before the push is
+    accepted and forgetting it again if accepting fails;
   - answers 202 at once.
 - **What it does.** A push for a task no cached goal row holds, or whose `changeSeq` is not newer than
   the cached one, is ignored. Otherwise the task is read again through H2 (pushes that arrive together
@@ -698,12 +700,20 @@ lower `changeSeq`, because pushes and pages can arrive out of order.
 
 - It runs at most every 45 s. It self-gates on the 30 s tick, the same way the strategic sweep gates
   itself hourly, and skips while the hub's `Retry-After` runs.
-- It does nothing while no open or parked goal links a task that can still change.
-- It reads the H3 feed from the stored cursor (`start` the first time), up to 10 pages per pass. Only
-  the first page costs a call from the hub's bucket. A 410 `cursor_reset` clears the cursor, so the next
-  pass reads from `start`.
-- Tasks that goals newly link to, and that have no cache row yet, are read by id, in batches of up to
-  100 and at most 10 batches per pass, within the bucket.
+- Each pass first reads by id the tasks goals newly link to (no cache row yet), in batches of up to
+  100 and at most 10 batches per pass, then tasks cached as `unknown` whose retry is due (after 90 s,
+  doubling per unknown answer, at most 30 min apart). What the bucket does not allow stays pending for
+  the next pass.
+- Then, only if a call is left in the bucket, it reads the H3 feed from the stored cursor (`start` the
+  first time), up to 10 pages per pass. Only the first page costs a call from the hub's bucket.
+- The feed is read only while a linked task is non-final (not `done`, `cancelled` or `unknown`). A
+  task that is reopened after every linked task went final is seen through its push, not the feed.
+- A 410 `cursor_reset` clears the cursor, so the next pass reads from `start`. A cursor left idle for
+  long (all linked tasks final) can get a 410 when the feed is next read; it then resyncs from `start`.
+- A feed read to its end records `feedReadAt`, which confirms every cached row it did not change. A
+  non-final row that neither a read nor a complete feed read confirmed for 15 minutes
+  (`HUB_STATUS_STALE_MS`) counts as unknown for the goal's status, and its chip says "out of date". So
+  a hub that stays unreachable cannot keep a goal Moving or Waiting on its last-seen status.
 - It drops cache rows no goal links any more.
 
 **The credential.** It is stored in the VM's `.env` only, never in the repo. Three variables are read by
@@ -720,7 +730,8 @@ cache. The token is never logged, never put in an error, and never sent to a bot
 puts the values into `.env` on the VM; a hub session never does (D10).
 
 **The client** (`packages/adapters/src/fork/goals/hub-observer-client.ts`) calls only the configured
-origin, follows no redirect, times out after 10 s and reads at most 2 MiB. It keeps a local copy of the
+origin, follows no redirect, times out after 10 s and reads at most 2 MiB. A task `url` is kept only
+when it is on that origin; any other link is dropped. It keeps a local copy of the
 hub's bucket (5 calls, one more per 45 s), and a 429 blocks every call until its `Retry-After` passes.
 
 **After a status change.** Rakazo updates the cache, publishes `goals`, and calls

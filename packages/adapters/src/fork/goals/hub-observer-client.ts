@@ -66,6 +66,8 @@ export type HubObserverClient = {
   ): Promise<HubFeedPage>;
   /** When the hub's last 429 lets the next call through; null when not waiting. */
   blockedUntil(): Date | null;
+  /** Calls the local bucket allows now without a 429; none while the hub asked to wait. */
+  availableTokens(): number;
 };
 
 export function createHubObserverClient(
@@ -83,17 +85,19 @@ export function createHubObserverClient(
   let tokens: number = HUB_OBSERVER_BUCKET.capacity;
   let refilledAt = now();
   let blockedUntil = 0;
+  const refill = (at: number) => {
+    const earned = Math.floor((at - refilledAt) / HUB_OBSERVER_BUCKET.refillMs);
+    if (earned <= 0) return;
+    tokens = Math.min(HUB_OBSERVER_BUCKET.capacity, tokens + earned);
+    refilledAt =
+      tokens === HUB_OBSERVER_BUCKET.capacity
+        ? at
+        : refilledAt + earned * HUB_OBSERVER_BUCKET.refillMs;
+  };
   const takeToken = () => {
     const at = now();
     if (at < blockedUntil) throw new HubObserverError("rate_limited", null, blockedUntil - at);
-    const earned = Math.floor((at - refilledAt) / HUB_OBSERVER_BUCKET.refillMs);
-    if (earned > 0) {
-      tokens = Math.min(HUB_OBSERVER_BUCKET.capacity, tokens + earned);
-      refilledAt =
-        tokens === HUB_OBSERVER_BUCKET.capacity
-          ? at
-          : refilledAt + earned * HUB_OBSERVER_BUCKET.refillMs;
-    }
+    refill(at);
     if (tokens < 1)
       throw new HubObserverError(
         "rate_limited",
@@ -186,6 +190,13 @@ export function createHubObserverClient(
 
     blockedUntil() {
       return blockedUntil > now() ? new Date(blockedUntil) : null;
+    },
+
+    availableTokens() {
+      const at = now();
+      if (at < blockedUntil) return 0;
+      refill(at);
+      return tokens;
     },
   };
 }

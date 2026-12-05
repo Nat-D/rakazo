@@ -3593,7 +3593,8 @@ model ForkHubTaskStatus {
   gate             Json?
   lastProgressAt   DateTime?
   hubUpdatedAt     DateTime?
-  changeSeq        Int?
+  /// The hub's change counter, 64-bit.
+  changeSeq        BigInt?
   url              String?
   fetchedAt        DateTime
 
@@ -3605,8 +3606,10 @@ model ForkHubTaskStatus {
 /// The install's place in the hub's change feed. One row; the cursor is the hub's, kept verbatim.
 model ForkHubObserverState {
   id        String   @id
-  cursor    String?
-  updatedAt DateTime @updatedAt
+  cursor     String?
+  /// The last time the feed was read to its end: cached rows it did not change were current then.
+  feedReadAt DateTime?
+  updatedAt  DateTime @updatedAt
 
   @@map("fork_hub_observer_state")
 }

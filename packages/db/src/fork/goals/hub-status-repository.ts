@@ -16,19 +16,24 @@ const OBSERVER_STATE_ID = "default";
 /** The most items one pass reads to find linked task ids. */
 const MAX_LINKED_ITEMS = 5_000;
 
+/** The cached columns, with `changeSeq` as a number (the column is BIGINT; the hub's counter
+ * stays within `Number.MAX_SAFE_INTEGER`, which the contract enforces). */
 export type HubTaskStatusRow = Omit<
   Prisma.ForkHubTaskStatusUncheckedCreateInput,
-  "spaceId" | "taskId" | "fetchedAt"
->;
+  "spaceId" | "taskId" | "fetchedAt" | "changeSeq"
+> & { changeSeq: number | null };
+
+const seqOf = (value: bigint | number | null | undefined) =>
+  value === null || value === undefined ? null : Number(value);
 
 const date = (value: string | null | undefined) => (value ? new Date(value) : null);
 
-/** Only an http(s) link reaches the board; a path is read against the hub's own origin. */
-function hubLink(url: string | null | undefined, origin: string): string | null {
+/** Only a link on the configured hub origin reaches the board; a path is read against it. */
+export function hubLink(url: string | null | undefined, origin: string): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url, origin);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+    return parsed.origin === new URL(origin).origin ? parsed.href : null;
   } catch {
     return null;
   }
@@ -135,10 +140,12 @@ export async function saveHubTaskStatuses(
   const cached = new Map(existing.map((row) => [`${row.spaceId} ${row.taskId}`, row]));
   for (const { spaceId, taskId, row } of writes) {
     const before = cached.get(`${spaceId} ${taskId}`);
-    const seq = row.changeSeq ?? before?.changeSeq ?? null;
-    if (before?.changeSeq != null && seq != null && seq < before.changeSeq) continue;
-    const data = { ...row, changeSeq: seq, fetchedAt: now };
-    const guard = seq === null ? {} : { OR: [{ changeSeq: null }, { changeSeq: { lte: seq } }] };
+    const beforeSeq = seqOf(before?.changeSeq);
+    const seq = row.changeSeq ?? beforeSeq;
+    if (beforeSeq !== null && seq !== null && seq < beforeSeq) continue;
+    const data = { ...row, changeSeq: seq === null ? null : BigInt(seq), fetchedAt: now };
+    const guard =
+      seq === null ? {} : { OR: [{ changeSeq: null }, { changeSeq: { lte: BigInt(seq) } }] };
     const updated = await prisma.forkHubTaskStatus.updateMany({
       where: { spaceId, taskId, ...guard },
       data,
@@ -157,16 +164,25 @@ export async function saveHubTaskStatuses(
   return changed;
 }
 
-/** The cached status of these tasks in one Space. A task with no row is unknown. */
+/**
+ * The cached status of these tasks in one Space. A task with no row is unknown. A row is
+ * confirmed when it was last read, or when a complete feed read since then showed it unchanged;
+ * the status rules treat a row confirmed too long ago as unknown.
+ */
 export async function readHubTaskStatuses(
-  prisma: Db,
+  prisma: Db & Pick<PrismaClient, "forkHubObserverState">,
   spaceId: string,
   taskIds: readonly string[],
 ): Promise<Map<string, HubTaskStatus>> {
   if (taskIds.length === 0) return new Map();
-  const rows = await prisma.forkHubTaskStatus.findMany({
-    where: { spaceId, taskId: { in: [...taskIds] } },
-  });
+  const [rows, feed] = await Promise.all([
+    prisma.forkHubTaskStatus.findMany({ where: { spaceId, taskId: { in: [...taskIds] } } }),
+    prisma.forkHubObserverState.findUnique({
+      where: { id: OBSERVER_STATE_ID },
+      select: { feedReadAt: true },
+    }),
+  ]);
+  const feedReadAt = feed?.feedReadAt ?? null;
   return new Map(
     rows.map((row): [string, HubTaskStatus] => [
       row.taskId,
@@ -182,6 +198,7 @@ export async function readHubTaskStatuses(
         gateRunning: row.gateRunning,
         lastProgressAt: row.lastProgressAt,
         url: row.url,
+        confirmedAt: feedReadAt && feedReadAt > row.fetchedAt ? feedReadAt : row.fetchedAt,
       },
     ]),
   );
@@ -217,15 +234,24 @@ export async function readLinkedHubTasks(
   return spacesOf;
 }
 
-/** The cached rows' keys and change counters, for these tasks or all. */
+export type CachedHubTaskKey = {
+  spaceId: string;
+  taskId: string;
+  state: string;
+  changeSeq: number | null;
+  fetchedAt: Date;
+};
+
+/** The cached rows' keys, states and change counters, for these tasks or all. */
 export async function readCachedHubTaskKeys(
   prisma: Db,
   taskIds?: readonly string[],
-): Promise<{ spaceId: string; taskId: string; changeSeq: number | null }[]> {
-  return prisma.forkHubTaskStatus.findMany({
+): Promise<CachedHubTaskKey[]> {
+  const rows = await prisma.forkHubTaskStatus.findMany({
     where: taskIds ? { taskId: { in: [...taskIds] } } : {},
-    select: { spaceId: true, taskId: true, changeSeq: true },
+    select: { spaceId: true, taskId: true, state: true, changeSeq: true, fetchedAt: true },
   });
+  return rows.map((row) => ({ ...row, changeSeq: seqOf(row.changeSeq) }));
 }
 
 /** Drops cached rows no open or parked goal links to any more. */
@@ -254,13 +280,19 @@ export async function readHubFeedCursor(
   return row?.cursor ?? null;
 }
 
+/**
+ * Stores the cursor. `readAt` is given when the feed was read to its end, which confirms every
+ * cached row that the feed did not change.
+ */
 export async function saveHubFeedCursor(
   prisma: Pick<PrismaClient, "forkHubObserverState">,
   cursor: string | null,
+  readAt?: Date,
 ): Promise<void> {
+  const data = readAt ? { cursor, feedReadAt: readAt } : { cursor };
   await prisma.forkHubObserverState.upsert({
     where: { id: OBSERVER_STATE_ID },
-    create: { id: OBSERVER_STATE_ID, cursor },
-    update: { cursor },
+    create: { id: OBSERVER_STATE_ID, ...data },
+    update: data,
   });
 }

@@ -55,6 +55,8 @@ export const GoalHubTaskSchema = z.object({
   /** What the hub adds to the state: its PR is ready to merge, the owner bot must answer, or
    * the hub lists the task as stalled. */
   flag: z.enum(["merge_due", "waiting_on_agent", "stalled"]).nullable().optional(),
+  /** The cached status was not confirmed by the hub recently, so the goal's status ignores it. */
+  stale: z.boolean().optional(),
 });
 export type GoalHubTask = z.infer<typeof GoalHubTaskSchema>;
 

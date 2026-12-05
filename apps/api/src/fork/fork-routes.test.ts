@@ -113,6 +113,7 @@ describe("forkRoutes", () => {
         run: none,
         routine: none,
         forkHubTaskStatus: { findMany: hubRows },
+        forkHubObserverState: { findUnique: async () => null },
       };
       const routes = forkRoutes(
         { deps: { prisma: db }, authed } as unknown as Pick<RouterContext, "deps" | "authed">,

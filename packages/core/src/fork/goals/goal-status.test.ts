@@ -6,6 +6,7 @@ import {
   goalNudgeDue,
   goalStatus,
   goalStatusAt,
+  HUB_STATUS_STALE_MS,
   summarizeGoalMarks,
   UNKNOWN_HUB_TASK,
 } from "./goal-status.js";
@@ -487,5 +488,71 @@ describe("ordering and summary", () => {
       worst: "stalled",
       counts: { needs_you: 0, stalled: 1, waiting: 0, moving: 1 },
     });
+  });
+});
+
+describe("goalStatus: a hub status the hub has not confirmed lately", () => {
+  const confirmed = (msAgo: number) => new Date(NOW.getTime() - msAgo);
+
+  it("counts a running task confirmed within the limit as Moving", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1"),
+        hubStatuses: new Map([
+          ["T-1", hub({ state: "running", confirmedAt: confirmed(HUB_STATUS_STALE_MS) })],
+        ]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "moving", hubTasks: [{ id: "T-1", state: "running" }] });
+    expect(result.hubTasks[0]).not.toHaveProperty("stale");
+  });
+
+  it("treats a running task confirmed too long ago as unknown, and marks its chip stale", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1"),
+        hubStatuses: new Map([
+          ["T-1", hub({ state: "running", confirmedAt: confirmed(HUB_STATUS_STALE_MS + 1) })],
+        ]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({
+      status: "stalled",
+      hubTasks: [{ id: "T-1", state: "running", stale: true }],
+    });
+  });
+
+  it("does not let a stale willStart keep a goal Waiting", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1"),
+        hubStatuses: new Map([
+          [
+            "T-1",
+            hub({
+              state: "queued",
+              willStart: true,
+              confirmedAt: confirmed(HUB_STATUS_STALE_MS + 1),
+            }),
+          ],
+        ]),
+      }),
+      NOW,
+    );
+    expect(result.status).toBe("stalled");
+  });
+
+  it("never treats a done task as stale", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1"),
+        hubStatuses: new Map([["T-1", hub({ state: "done", confirmedAt: confirmed(86_400_000) })]]),
+      }),
+      NOW,
+    );
+    expect(result.hubTasks[0]).toMatchObject({ state: "done" });
+    expect(result.hubTasks[0]).not.toHaveProperty("stale");
   });
 });

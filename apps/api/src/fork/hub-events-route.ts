@@ -38,6 +38,9 @@ function seenDeliveries(now: () => number) {
     add(id: string) {
       seen.set(id, now() + SEEN_TTL_MS);
     },
+    delete(id: string) {
+      seen.delete(id);
+    },
   };
 }
 
@@ -81,9 +84,16 @@ export function forkHubEventRoutes(
     const event = HubTaskChangedEventSchema.safeParse(body);
     if (!event.success) return c.json({ error: "Invalid body" }, 400);
 
-    // Answers at once: the hub's read of the task runs after this response.
-    await reader.accept(event.data);
+    // Marked before the await, so a duplicate that arrives meanwhile is answered as one. A push
+    // that fails here is forgotten again, so the hub's retry of it is not lost.
     seen.add(id);
+    try {
+      // Answers at once: the hub's read of the task runs after this response.
+      await reader.accept(event.data);
+    } catch (error) {
+      seen.delete(id);
+      throw error;
+    }
     return c.json({ ok: true }, 202);
   });
   return app;
