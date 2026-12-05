@@ -2,6 +2,8 @@ import * as z from "zod";
 import { PageIconColorSchema, PageSourceSchema, PageTitleSchema } from "../artifacts/pages.js";
 import { BotSchema } from "../bots/bot.js";
 import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
+// fork: focus board
+import { FORK_ACCOUNT_EXPORT_RECORDS } from "../fork/goals/goal-link-records.js";
 import { Id, IsoDate, ReplyModeSchema } from "../ids.js";
 import { RoutineSchema } from "../routines/routine.js";
 import { ThreadMessageSchema } from "../threads/thread-message.js";
@@ -260,6 +262,8 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     body: z.string(),
     createdAt: IsoDate,
   }),
+  // fork: focus board
+  ...FORK_ACCOUNT_EXPORT_RECORDS,
 ]);
 export type AccountExportRecord = z.infer<typeof AccountExportRecordSchema>;
 

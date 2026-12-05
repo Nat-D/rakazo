@@ -2,6 +2,8 @@ import type { AccountExportManifest, AccountExportRecord } from "@rakazo/contrac
 import { PageIconColorSchema, storedLimitList } from "@rakazo/contracts";
 import type { Prisma, PrismaClient } from "../database/client.js";
 import { runAsTenant } from "../database/row-security.js";
+// fork: focus board
+import { exportForkGoalLinks } from "../fork/goals/goal-links-repository.js";
 
 const PAGE = 200;
 
@@ -437,6 +439,12 @@ async function* spaceRecords(
       createdAt: iso(item.createdAt),
       updatedAt: iso(item.updatedAt),
     };
+  // fork: focus board
+  yield* exportForkGoalLinks(
+    prisma,
+    spaceId,
+    scratchpad.map((item) => item.id),
+  );
 
   const skills = await prisma.agentSkill.findMany({
     where: { ...tenant, source: "user" },

@@ -1,5 +1,7 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { FLEET_TOOL_NAMES } from "@rakazo/contracts";
+// fork: focus board
+import { forkExtendToolDefinitions } from "../fork/fork-tool-extensions.js";
 import { meetingTranscriptTool } from "../meetings/meeting-chat.tool-definition.js";
 import { personalCalendarTools } from "../personal-calendar/personal-calendar.tool-definition.js";
 import { computerTools } from "./builtin-computer.tool-definition.js";
@@ -18,7 +20,8 @@ export const DELEGATION_TOOL_NAMES = new Set<string>([
   ...FLEET_TOOL_NAMES,
 ]);
 
-export const builtinAgentTools: ConnectorTool[] = [
+// fork: focus board
+export const builtinAgentTools: ConnectorTool[] = forkExtendToolDefinitions([
   ...computerTools,
   ...conversationTools,
   meetingTranscriptTool,
@@ -27,7 +30,7 @@ export const builtinAgentTools: ConnectorTool[] = [
   ...workTools,
   ...personalCalendarTools,
   ...fleetTools,
-];
+]);
 
 export const FIND_TOOL = "find_tool";
 export const USE_TOOL = "use_tool";

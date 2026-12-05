@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac } from "node:crypto";
 import { getLogger } from "@rakazo/logging";
 import type { Pool, PoolClient } from "pg";
+// fork: focus board
+import { FORK_ROW_SECURITY_MODELS } from "../fork/goals/fork-row-security-models.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { withTransactionRetry } from "./transaction-retry.js";
@@ -196,6 +198,8 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
   "PageReaderState",
   "PageApp",
   "PageRevisionRequest",
+  // fork: focus board
+  ...FORK_ROW_SECURITY_MODELS,
 ]);
 
 /**
