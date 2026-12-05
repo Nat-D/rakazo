@@ -4,6 +4,7 @@ import { hasValidBearerToken } from "@rakazo/core/node/secrets-guard";
 import { spacePaused } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { Hono } from "hono";
+import { forkMountHubEvents } from "../fork/hub-events-route.js"; // fork: focus board
 import { readBoundedBytes } from "../http/http-body.js";
 import { requestLimitFromEnv } from "../http/rate-limit-env.js";
 import { windowCounter } from "../http/window-counter.js";
@@ -175,4 +176,5 @@ export function mountWebhookHttpRoutes(app: Hono, deps: WebhookDeps, limits: Web
   });
 
   mountGithubWebhookRoute(app, deps, secretCache);
+  forkMountHubEvents(app, deps); // fork: focus board (the hub's push, the app's own port only)
 }

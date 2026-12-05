@@ -1,3 +1,5 @@
+import { FORK_SESSIONLESS_ROUTES } from "../fork/fork-sessionless-routes.js"; // fork: focus board
+
 /**
  * The sessionless routes outside services deliver to: webhooks, inbound email and provider events.
  * The inbound listener answers only these, so the app itself can stay off the internet.
@@ -81,4 +83,5 @@ export const SESSIONLESS_ROUTES: Readonly<Record<string, string>> = {
   "GET /ready": "public: readiness, no deployment details",
   "GET /internal/health":
     "operators on the deployment's own network: 404 for a public or proxy-forwarded caller",
+  ...FORK_SESSIONLESS_ROUTES, // fork: focus board
 };

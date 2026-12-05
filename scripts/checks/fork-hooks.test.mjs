@@ -47,6 +47,33 @@ const HOOKS = [
     "apps/web/src/pages/shell/sidebar/sidebar-roster.tsx",
     /<\/ChatMenu>\s*\{\/\* fork: focus board \*\/\}\s*<ForkRosterTileBadge/,
   ],
+  // PR 3: hub status ingest.
+  ["packages/db/prisma/schema.prisma", /^model ForkHubTaskStatus \{$/m],
+  ["packages/db/prisma/schema.prisma", /^model ForkHubObserverState \{$/m],
+  [
+    "packages/adapters/src/runs/wakeups/job-reconciler.ts",
+    /^\s*deps\.forkHousekeeping, \/\/ fork: focus board$/m,
+  ],
+  [
+    "packages/adapters/src/runs/assembly/run-runtime.ts",
+    /forkHousekeeping: createForkHousekeeping\(\{ prisma, events: deps\.events \}\)/,
+  ],
+  [
+    "apps/api/src/webhooks/webhook.ts",
+    /^\s*forkMountHubEvents\(app, deps\); \/\/ fork: focus board/m,
+  ],
+  [
+    "apps/api/src/http/sessionless-routes.ts",
+    /^\s*\.\.\.FORK_SESSIONLESS_ROUTES, \/\/ fork: focus board$/m,
+  ],
+  [
+    "apps/api/src/http/inbound-ingress.test.ts",
+    /&&\s*!\(key in FORK_SESSIONLESS_ROUTES\), \/\/ fork: focus board/,
+  ],
+  [
+    "apps/api/src/http/raw-routes.postgres.test.ts",
+    /^\s*stubForkRawRouteEnv\(\); \/\/ fork: focus board$/m,
+  ],
 ];
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -56,6 +83,15 @@ test("every fork hook in an upstream file is still in place", () => {
     assert.match(read(path), hook, `${path} lost its fork hook ${hook}`);
 });
 
+// ESM evaluates every import before the entry's own `loadRootEnv()` call, so the loader has to
+// be the first import or a switch set only in `.env` reads as unset where modules read it on load.
+test("the API and worker entries load .env before any other import", () => {
+  for (const path of ["apps/api/src/index.ts", "apps/worker/src/index.ts"]) {
+    const firstImport = read(path).match(/^import .*$/m)?.[0];
+    assert.equal(firstImport, 'import "./fork/fork-load-env-first.js";', path);
+  }
+});
+
 test("each fork package still exports its ./fork entry", () => {
   for (const name of ["core", "contracts", "db", "adapters"]) {
     const { exports } = JSON.parse(read(`packages/${name}/package.json`));
@@ -63,9 +99,18 @@ test("each fork package still exports its ./fork entry", () => {
   }
 });
 
-test("the fork migration keeps its fork_ name", () => {
+test("the fork migrations keep their fork_ names", () => {
   const sql = read(
     "packages/db/prisma/migrations/20270112000000_fork_focus_board_goal_links/migration.sql",
   );
   assert.match(sql, /CREATE TABLE "fork_goal_links"/);
+  const hub = read(
+    "packages/db/prisma/migrations/20270113000000_fork_focus_board_hub_statuses/migration.sql",
+  );
+  assert.match(hub, /CREATE TABLE "fork_hub_task_statuses"/);
+});
+
+test("the hub events route is never an inbound delivery route", () => {
+  // The public inbound-only listener serves only these; the hub push stays on the app's own port.
+  assert.doesNotMatch(read("apps/api/src/http/sessionless-routes.ts"), /integrations\/hub/);
 });
