@@ -156,7 +156,7 @@ describe("decideAutoNudge gates", () => {
     expect(decision).toMatchObject({ action: "wait", checkAt: null });
   });
 
-  it.each(["needs_you", "moving"] as const)("never nudges a %s goal", (status) => {
+  it.each(["needs_you", "moving", "finished"] as const)("never nudges a %s goal", (status) => {
     expect(decideAutoNudge(input({ goals: [goal({ status })] }), NOW)).toMatchObject({
       action: "wait",
       checkAt: null,

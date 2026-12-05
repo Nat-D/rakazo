@@ -22,6 +22,7 @@ export function useGoalCopy() {
     stalled: t`Stalled`,
     waiting: t`Waiting`,
     moving: t`Moving`,
+    finished: t`Finished? Close it`,
     parked: t`Parked`,
   };
   const hubState: Record<HubTaskState, string> = {
@@ -81,6 +82,8 @@ export function useGoalCopy() {
           return t`${reason.taskId} stalled on the hub`;
         case "parked":
           return t`Parked`;
+        case "hub_finished":
+          return t`All linked hub tasks are done`;
       }
     },
     botRow: {

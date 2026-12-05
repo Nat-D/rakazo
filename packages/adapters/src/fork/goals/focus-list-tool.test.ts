@@ -157,6 +157,24 @@ describe("focus_list order", () => {
       ["parked", "parked"],
     ]);
   });
+
+  it("reports a goal whose linked hub tasks are all done as finished, not stalled (D20)", async () => {
+    const fixture = {
+      bots,
+      items: [
+        item("done", "lead", { hub: [{ id: "T-1", does: "done" }], ageMinutes: 900 }),
+        item("open", "dev"),
+      ],
+    };
+    const { result } = await focusList(fixture);
+    expect(
+      result.goals.map((goal) => [goal.itemId, goal.status, (goal as { reason?: unknown }).reason]),
+    ).toEqual([
+      ["open", "stalled", { kind: "nothing_scheduled" }],
+      ["done", "finished", { kind: "hub_finished" }],
+    ]);
+    expect(result.counts).toMatchObject({ stalled: 1, finished: 1 });
+  });
 });
 
 describe("focus_list size", () => {

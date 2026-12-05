@@ -8,8 +8,20 @@ export const GOAL_STATUSES = ["needs_you", "stalled", "waiting", "moving"] as co
 export const GoalStatusSchema = z.enum(GOAL_STATUSES);
 export type GoalStatus = z.infer<typeof GoalStatusSchema>;
 
-/** A parked goal that nothing else describes. It is never Stalled and never nudged. */
-export const GoalRowStatusSchema = z.enum([...GOAL_STATUSES, "parked"]);
+/**
+ * A row's status, worst first. Beyond the badge's statuses: `finished`, an open goal whose linked
+ * hub tasks are all done or cancelled with nothing scheduled (D20), and `parked`, a parked goal that
+ * nothing else describes. Neither is ever Stalled or nudged, and the badge counts neither.
+ */
+export const GOAL_ROW_STATUSES = [
+  "needs_you",
+  "stalled",
+  "waiting",
+  "finished",
+  "moving",
+  "parked",
+] as const;
+export const GoalRowStatusSchema = z.enum(GOAL_ROW_STATUSES);
 export type GoalRowStatus = z.infer<typeof GoalRowStatusSchema>;
 
 /** A hub task's state as the hub reports it; `unknown` until hub status is read (PR 3). */
@@ -44,6 +56,8 @@ export const GoalReasonSchema = z.discriminatedUnion("kind", [
   /** The hub itself lists the linked task as stalled. */
   z.object({ kind: z.literal("hub_stalled"), taskId: z.string() }),
   z.object({ kind: z.literal("parked") }),
+  /** Every counted linked hub task is done or cancelled and nothing is scheduled (D20). */
+  z.object({ kind: z.literal("hub_finished") }),
 ]);
 export type GoalReason = z.infer<typeof GoalReasonSchema>;
 

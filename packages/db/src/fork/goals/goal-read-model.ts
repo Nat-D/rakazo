@@ -359,8 +359,9 @@ export function goalBoardSummary(board: SummaryRows): GoalsSummaryOutput["bots"]
   const marks = new Map<string, GoalsSummaryOutput["bots"][number]["marks"]>();
   const add = (botId: string, mark: GoalsSummaryOutput["bots"][number]["marks"][number]) =>
     marks.set(botId, [...(marks.get(botId) ?? []), mark]);
+  // Parked and finished (D20) goals never show on the badge.
   for (const goal of board.goals)
-    if (goal.itemStatus === "open" && goal.status !== "parked")
+    if (goal.itemStatus === "open" && goal.status !== "parked" && goal.status !== "finished")
       add(goal.botId, { status: goal.status, lapsesAt: goal.lapsesAt });
   for (const row of board.botRows) add(row.botId, { status: row.status, lapsesAt: null });
   return [...marks].map(([botId, botMarks]) => ({ botId, marks: botMarks }));

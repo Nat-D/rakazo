@@ -5,6 +5,7 @@ import {
   Archive,
   BellOff,
   BellRing,
+  CircleCheck,
   CircleDot,
   CirclePause,
   Clock,
@@ -25,6 +26,7 @@ const STATUS_STYLE: Record<GoalRowStatus, { icon: typeof Hand; className: string
   stalled: { icon: CirclePause, className: "text-muted-foreground" },
   waiting: { icon: Clock, className: "text-muted-foreground" },
   moving: { icon: CircleDot, className: "text-status-working" },
+  finished: { icon: CircleCheck, className: "text-muted-foreground" },
   parked: { icon: Archive, className: "text-faint-foreground" },
 };
 

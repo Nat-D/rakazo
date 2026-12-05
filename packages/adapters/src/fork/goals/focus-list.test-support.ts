@@ -22,7 +22,11 @@ export type BoardItem = {
   notes?: string;
   parked?: boolean;
   /** Linked hub tasks and what the hub says of each. */
-  hub?: { id: string; does: "needs_you" | "running" | "will_start" | "unknown"; url?: string }[];
+  hub?: {
+    id: string;
+    does: "needs_you" | "running" | "will_start" | "done" | "unknown";
+    url?: string;
+  }[];
 };
 export type BoardRun = { id: string; spaceId: string; botId: string; status: string };
 
@@ -91,7 +95,9 @@ export function fakeBoardDb(fixture: { bots: BoardBot[]; items: BoardItem[]; run
             ? "running"
             : task.does === "will_start"
               ? "queued"
-              : "needs_input",
+              : task.does === "done"
+                ? "done"
+                : "needs_input",
         needsHuman: task.does === "needs_you",
         needsHumanReason: task.does === "needs_you" ? "question" : null,
         waitingOn: task.does === "needs_you" ? "nat" : null,
