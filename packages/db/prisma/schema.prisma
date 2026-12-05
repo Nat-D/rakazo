@@ -3566,6 +3566,12 @@ model ForkGoalLink {
   officeTaskId  String?
   officeTaskUrl String?
   nudgePaused   Boolean  @default(false)
+  /// How many nudges were ever sent for the item. Never decreases, so nudge nonces built from it
+  /// stay unique after old nudge records are pruned.
+  nudgeSeq      Int      @default(0)
+  /// When Rakazo gave up nudging the goal automatically. Outlives the nudge records it was counted
+  /// from; progress or a person's message after it, or a manual nudge (which clears it), ends it.
+  nudgeGaveUpAt DateTime?
   /// The run that last added or updated the item through a tool.
   lastRunId     String?
   updatedAt     DateTime @updatedAt
@@ -3612,5 +3618,51 @@ model ForkHubObserverState {
   updatedAt  DateTime @updatedAt
 
   @@map("fork_hub_observer_state")
+}
+
+/// One nudge sent to a bot about a goal, or a state change the board shows (part 4). Ids only.
+model ForkGoalNudge {
+  id           String    @id @default(cuid())
+  spaceId      String
+  botId        String
+  itemId       String
+  /// The bot's owner, whose daily cap counts it.
+  userId       String
+  /// `auto` or `manual`.
+  kind         String
+  /// `sent`, `gave_up` or `skipped_limit`.
+  outcome      String
+  runId        String?
+  messageId    String?
+  /// Who pressed Nudge; manual only.
+  actorUserId  String?
+  stalledSince DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([itemId, createdAt])
+  @@index([botId, createdAt])
+  @@index([userId, createdAt])
+  @@map("fork_goal_nudges")
+}
+
+/// A bot's own auto-nudge setting (per-bot pause). No row means on.
+model ForkGoalBotSettings {
+  botId     String   @id
+  spaceId   String
+  autoNudge Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@map("fork_goal_bot_settings")
+}
+
+/// A person's auto-nudge settings: the switch (off until turned on), a pause and the threshold.
+model ForkGoalUserSettings {
+  userId           String    @id
+  autoNudge        Boolean   @default(false)
+  nudgePausedUntil DateTime?
+  stallMinutes     Int       @default(120)
+  updatedAt        DateTime  @updatedAt
+
+  @@map("fork_goal_user_settings")
 }
 // ---- end fork: focus board ----

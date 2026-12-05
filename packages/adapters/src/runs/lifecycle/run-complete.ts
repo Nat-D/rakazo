@@ -11,8 +11,9 @@ import {
   redactSecrets,
   withoutLastToolStepNotes,
 } from "@rakazo/core";
-import { getLogger } from "@rakazo/logging";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
+import { forkAfterRunComplete } from "../../fork/goals/goal-nudge.js"; // fork: focus board
 import {
   answeredSteeringMessageIds,
   retainsConversationTurn,
@@ -158,6 +159,7 @@ export async function completeRun(ctx: RunContext) {
   });
   if (!completed) return;
   ctx.stopHeartbeatAfterCompletion();
+  await bestEffort("fork.goal-run-ended", forkAfterRunComplete(ctx)); // fork: focus board
   if (run.trigger === "routine" && run.routineId) {
     await clearRoutineBackoff(deps, { routineId: run.routineId, userId: run.userId });
     await deleteSpentRoutine(deps, {

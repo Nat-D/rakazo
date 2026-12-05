@@ -794,8 +794,9 @@ finish notifications follow the existing rules for non-person runs and the bot's
 the goal Moving at once.
 
 **Idempotency.** The message nonce is `fork-goal-nudge:<itemId>:<n>` (unique per thread) and the run
-nonce the same string (unique per space), where `n` is the item's nudge count. A double send is a
-no-op. Then `wakeRun`.
+nonce the same string (unique per space), where `n` is the goal link's `nudgeSeq`: a counter the send
+bumps in the same transaction and nothing ever lowers, so pruning old nudge records cannot make a
+nonce repeat. A double send is a no-op. Then `wakeRun`.
 
 **Manual Nudge.** There is a button on each board row and in the phone goal sheet.
 
@@ -807,7 +808,9 @@ no-op. Then `wakeRun`.
 **Auto-nudge.**
 
 - **The stall threshold.** Default 2 h (D1), set per user in `fork_goal_user_settings.stallMinutes`,
-  between 30 and 1,440 minutes.
+  between 30 and 1,440 minutes. The job applies the bot owner's threshold; the board applies the
+  viewer's, since a person's settings are read only for their own id. They agree on your own bots;
+  on a teammate's bot the board's "stalled" can differ from when the job nudges.
 - **The main path is a keyed Graphile job,** `fork.goal-nudge-check:<botId>`, with run-at set to the
   bot's earliest `nudgeAt` (or `wakesAt`, when a wake may lapse). It is replaced when:
   - a run ends (the `run-complete.ts` hook);

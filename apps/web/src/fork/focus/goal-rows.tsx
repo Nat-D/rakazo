@@ -18,6 +18,7 @@ import { formatRelativeTime } from "../../lib/locale/relative-time";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { errorText } from "../../lib/query/user-error";
 import type { GoalCopy } from "./goal-copy";
+import { goalNudgeLine, NudgeButton, NudgeHistory, useNudgeSettings } from "./goal-nudge-controls";
 
 const STATUS_STYLE: Record<GoalRowStatus, { icon: typeof Hand; className: string }> = {
   needs_you: { icon: Hand, className: "text-warning" },
@@ -82,6 +83,7 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
   const pause = useNudgePause();
   const paused = pause.pending && pause.input ? pause.input.paused : goal.nudgePaused;
   const pauseLabel = paused ? copy.resumeNudge : copy.pauseNudge;
+  const nudgeLine = goalNudgeLine(goal, useNudgeSettings(), copy, now);
   return (
     <li
       data-goal-row={goal.itemId}
@@ -98,6 +100,11 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
           <span className="text-faint-foreground">
             {copy.lastProgress(formatRelativeTime(goal.lastProgressAt, now))}
           </span>
+          {nudgeLine ? (
+            <span data-goal-nudge-state className="text-faint-foreground">
+              {nudgeLine}
+            </span>
+          ) : null}
         </p>
         {goal.hubTasks.length ||
         goal.officeTaskUrl ||
@@ -131,7 +138,11 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {goal.itemStatus === "open" ? (
+        {goal.canNudge ? <NudgeButton goal={goal} copy={copy} /> : null}
+        {goal.canNudge && goal.nudge.last ? (
+          <NudgeHistory goal={goal} copy={copy} now={now} />
+        ) : null}
+        {goal.canNudge && goal.itemStatus === "open" ? (
           <IconTooltip label={pauseLabel}>
             <Button
               variant="ghost"

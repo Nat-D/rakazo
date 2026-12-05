@@ -424,6 +424,60 @@ describe("goalStatus: last progress", () => {
     );
     expect(result.lastProgressAt).toEqual(at(8));
   });
+
+  it("leaves a nudge run's own item write out of the progress that resets nudges", () => {
+    const result = goalStatus(
+      goal({
+        item: { title: "Ship", notes: "will continue", status: "open", updatedAt: at(10, 5) },
+        run: run({ trigger: "goal_nudge", createdAt: at(10), completedAt: at(10, 10) }),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ lastProgressAt: at(10, 5), progressAt: new Date(0) });
+  });
+
+  it("counts an item write after the nudge run ended as progress", () => {
+    const result = goalStatus(
+      goal({
+        item: { title: "Ship", notes: "", status: "open", updatedAt: at(11) },
+        run: run({ trigger: "goal_nudge", createdAt: at(10), completedAt: at(10, 10) }),
+      }),
+      NOW,
+    );
+    expect(result.progressAt).toEqual(at(11));
+  });
+});
+
+describe("goalStatus: hub holds on nudges", () => {
+  it("holds a goal whose hub task waits on Nat, even before the hub lists it", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1"),
+        hubStatuses: new Map([["T-1", hub({ state: "needs_input", waitingOn: "nat" })]]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "stalled", hubHold: "needs_you" });
+  });
+
+  it("holds a goal whose structured hub task will start by itself", () => {
+    const result = goalStatus(
+      goal({ links: links("T-1"), hubStatuses: new Map([["T-1", hub({ willStart: true })]]) }),
+      NOW,
+    );
+    expect(result.hubHold).toBe("will_start");
+  });
+
+  it("does not hold a goal on needs_input the owner bot answers first", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-1"),
+        hubStatuses: new Map([["T-1", hub({ state: "needs_input", waitingOn: "agent" })]]),
+      }),
+      NOW,
+    );
+    expect(result.hubHold).toBeNull();
+  });
 });
 
 describe("goalStatusAt", () => {

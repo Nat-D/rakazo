@@ -496,6 +496,6 @@ export function createRunReconciler(
     ),
     reconcileIdleComputers: createIdleComputerSweeper({ prisma, jobs }),
     reconcileEndedRoutines: () => deleteStrandedEndedRoutines({ prisma, events: deps.events }),
-    forkHousekeeping: createForkHousekeeping({ prisma, events: deps.events }), // fork: focus board
+    forkHousekeeping: createForkHousekeeping(deps), // fork: focus board
   });
 }

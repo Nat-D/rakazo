@@ -54,9 +54,10 @@ const HOOKS = [
     "packages/adapters/src/runs/wakeups/job-reconciler.ts",
     /^\s*deps\.forkHousekeeping, \/\/ fork: focus board$/m,
   ],
+  // PR 4 passes the composition deps whole, so the housekeeping can also schedule nudge checks.
   [
     "packages/adapters/src/runs/assembly/run-runtime.ts",
-    /forkHousekeeping: createForkHousekeeping\(\{ prisma, events: deps\.events \}\)/,
+    /forkHousekeeping: createForkHousekeeping\(deps\), \/\/ fork: focus board/,
   ],
   [
     "apps/api/src/webhooks/webhook.ts",
@@ -73,6 +74,31 @@ const HOOKS = [
   [
     "apps/api/src/http/raw-routes.postgres.test.ts",
     /^\s*stubForkRawRouteEnv\(\); \/\/ fork: focus board$/m,
+  ],
+  // PR 4: nudges.
+  ["packages/db/prisma/schema.prisma", /^model ForkGoalNudge \{$/m],
+  ["packages/db/prisma/schema.prisma", /^model ForkGoalBotSettings \{$/m],
+  ["packages/db/prisma/schema.prisma", /^model ForkGoalUserSettings \{$/m],
+  ["packages/contracts/src/runs/runs.ts", /^\s*\.\.\.FORK_RUN_TRIGGERS, \/\/ fork: focus board$/m],
+  [
+    "packages/adapter-kit/src/background-jobs.ts",
+    /^\s*\.\.\.FORK_JOB_PAYLOAD_SCHEMAS, \/\/ fork: focus board$/m,
+  ],
+  [
+    "packages/adapter-kit/src/types.ts",
+    /export interface BackgroundJobPayloads extends ForkBackgroundJobPayloads \{/,
+  ],
+  [
+    "packages/adapters/src/runs/wakeups/background-job-handlers.ts",
+    /"fork\.goal-nudge-check": \(\{ botId, retry \}\) => checkGoalNudges\(deps, botId, retry\), \/\/ fork: focus board/,
+  ],
+  [
+    "packages/adapters/src/runs/lifecycle/run-complete.ts",
+    /await bestEffort\("fork\.goal-run-ended", forkAfterRunComplete\(ctx\)\); \/\/ fork: focus board/,
+  ],
+  [
+    "packages/adapters/src/runs/turn/tool-step-outcomes.test.ts",
+    /^\s*goal_nudge: false, \/\/ fork: focus board$/m,
   ],
 ];
 
@@ -108,6 +134,10 @@ test("the fork migrations keep their fork_ names", () => {
     "packages/db/prisma/migrations/20270113000000_fork_focus_board_hub_statuses/migration.sql",
   );
   assert.match(hub, /CREATE TABLE "fork_hub_task_statuses"/);
+  const nudges = read(
+    "packages/db/prisma/migrations/20270114000000_fork_focus_board_nudges/migration.sql",
+  );
+  assert.match(nudges, /CREATE TABLE "fork_goal_nudges"/);
 });
 
 test("the hub events route is never an inbound delivery route", () => {
