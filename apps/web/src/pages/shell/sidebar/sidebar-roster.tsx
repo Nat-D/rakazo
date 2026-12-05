@@ -30,6 +30,7 @@ import {
 import { IconTooltip } from "../../../components/IconTooltip";
 // fork: focus board
 import { ForkRosterTileBadge } from "../../../fork/fork-slots";
+import { forkLongPressTapGuard } from "../../../fork/touch/fork-long-press-tap-guard";
 import {
   compactRosterStatusLabel,
   rosterHasUndismissedRunError,
@@ -327,6 +328,8 @@ export function SidebarRoster({
                   );
                 const chatTrigger = (
                   <ContextMenuTrigger
+                    // fork: a press and hold that opened the menu is not also a tap
+                    {...forkLongPressTapGuard}
                     render={<button type="button" />}
                     draggable={item.kind === "bot"}
                     data-roster-bot-id={item.kind === "bot" ? item.chat.id : undefined}

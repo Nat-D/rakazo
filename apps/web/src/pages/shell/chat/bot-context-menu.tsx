@@ -24,6 +24,7 @@ import {
   Pin,
   Trash2,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 type ChatMenuTarget = Pick<Bot, "name" | "pinned" | "sectionId" | "unread">;
 
@@ -45,6 +46,7 @@ export function BotContextMenu({
   onClear,
   onArchive,
   onDelete,
+  extraItems,
 }: {
   bot: ChatMenuTarget;
   onClose: () => void;
@@ -63,6 +65,8 @@ export function BotContextMenu({
   onClear: () => void;
   onArchive: () => void;
   onDelete: () => void;
+  /** fork: slot for extra menu items, after Snooze (fork/fork-slots.tsx `ForkChatMenuSlot`). */
+  extraItems?: ReactNode;
 }) {
   const { t, i18n } = useLingui();
   const presetLabels: Record<SnoozePreset, string> = {
@@ -149,6 +153,7 @@ export function BotContextMenu({
           </ContextMenuSubContent>
         </ContextMenuSub>
       )}
+      {extraItems}
       <ContextMenuSeparator />
       <ContextMenuItem onClick={onEdit}>
         <Pencil />

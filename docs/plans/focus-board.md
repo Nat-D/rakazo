@@ -368,6 +368,8 @@ so upstream barrels (`packages/core/src/index.ts` and the others) stay untouched
   when the switch is off. Upstream renders each one once, where the fork UI belongs:
   - `ForkRosterTileBadge` (the roster tile badge slot);
   - `ForkSidebarHeaderSlot` (the Focus button next to Activity, and the host of the phone Focus sheet);
+  - `ForkChatMenuSlot` (the "Goals" item in a bot's chat menu, through `BotContextMenu`'s
+    `extraItems` slot);
   - `ForkPhoneMenuSlot` (formerly the phone footer menu entry; now renders nothing, see "Entry
     points");
   - `forkAppRailRoutes()` (the `/app/focus` route).
@@ -452,12 +454,12 @@ Sizes count changed lines, including the import. Every hook carries a `// fork: 
 
 **PR 3. Hub ingest**
 
-| Upstream file | Hook | Size | Why it cannot be avoided |
-| ------------- | ---- | ---- | ------------------------ |
-| `packages/db/prisma/schema.prisma` | `fork_hub_task_statuses` in the fork block | ~15 (appended) | as PR 1 |
-| `packages/adapters/src/runs/wakeups/job-reconciler.ts:126,166-182` | optional `forkHousekeeping` dep, one list entry | 2 | the housekeeping list is closed |
-| `packages/adapters/src/runs/assembly/run-runtime.ts:455-480` | pass `forkHousekeeping: createForkHousekeeping(...)` | 2 | the reconciler is composed here only |
-| `apps/api/src/webhooks/webhook.ts` (`mountWebhookHttpRoutes`) | `forkMountHubEvents(app, deps)` beside the Lead webhooks | 2 | the app's own listener serves this app. `app.ts` was the first choice, but it sits at the 1,000-line `max-file-lines` limit |
+| Upstream file                                                      | Hook                                                     | Size           | Why it cannot be avoided                                                                                                    |
+| ------------------------------------------------------------------ | -------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `packages/db/prisma/schema.prisma`                                 | `fork_hub_task_statuses` in the fork block               | ~15 (appended) | as PR 1                                                                                                                     |
+| `packages/adapters/src/runs/wakeups/job-reconciler.ts:126,166-182` | optional `forkHousekeeping` dep, one list entry          | 2              | the housekeeping list is closed                                                                                             |
+| `packages/adapters/src/runs/assembly/run-runtime.ts:455-480`       | pass `forkHousekeeping: createForkHousekeeping(...)`     | 2              | the reconciler is composed here only                                                                                        |
+| `apps/api/src/webhooks/webhook.ts` (`mountWebhookHttpRoutes`)      | `forkMountHubEvents(app, deps)` beside the Lead webhooks | 2              | the app's own listener serves this app. `app.ts` was the first choice, but it sits at the 1,000-line `max-file-lines` limit |
 
 The hub variables are parsed by `fork-env.ts`, not added to `apps/api/src/env.ts`.
 
@@ -577,12 +579,12 @@ onto goals.
 
 **Rules, evaluated in this order:**
 
-| Status | When |
-| ------ | ---- |
-| **Needs you** | only an explicit wait. One of:<br>- a counted hub task has `needsHuman` (the hub's own Needs-you list shows it), unless its `needsHumanReason` is `stalled`. Hub state `needs_input` alone is not Needs you: with `waitingOn: agent` the owner bot answers first;<br>- the goal's run is `waiting_input` or `waiting_takeover`;<br>- the goal's run posted an `ask` block (an `ask_user` question or an approval card) that is still `pending` and not expired or dismissed |
-| **Moving** | a counted hub task has a running session; or the goal's run is queued, leased or running |
-| **Waiting** | something will wake the bot. One of:<br>- an active routine whose id is in the item's notes (the existing convention), with `nextRunAt` in the future;<br>- a structured-linked hub task the hub will start by itself (`willStart`), timed by `waitUntil` only when the hub knows it (D6: ids from notes never count here);<br>- the goal's run delegated to another bot and the outcome is not back yet (`bot_message`, `botOutcomeReturnedAt` null);<br>- a running cloud agent with a follow-up, started by the goal's run;<br>- the goal's run is queued with a future `wakeAt`.<br>`wakesAt` is the earliest of these |
-| **Stalled** | the item is `open` and none of the above holds. This includes a goal whose last run simply ended with a reply |
+| Status        | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Needs you** | only an explicit wait. One of:<br>- a counted hub task has `needsHuman` (the hub's own Needs-you list shows it), unless its `needsHumanReason` is `stalled`. Hub state `needs_input` alone is not Needs you: with `waitingOn: agent` the owner bot answers first;<br>- the goal's run is `waiting_input` or `waiting_takeover`;<br>- the goal's run posted an `ask` block (an `ask_user` question or an approval card) that is still `pending` and not expired or dismissed                                                                                                                                                |
+| **Moving**    | a counted hub task has a running session; or the goal's run is queued, leased or running                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Waiting**   | something will wake the bot. One of:<br>- an active routine whose id is in the item's notes (the existing convention), with `nextRunAt` in the future;<br>- a structured-linked hub task the hub will start by itself (`willStart`), timed by `waitUntil` only when the hub knows it (D6: ids from notes never count here);<br>- the goal's run delegated to another bot and the outcome is not back yet (`bot_message`, `botOutcomeReturnedAt` null);<br>- a running cloud agent with a follow-up, started by the goal's run;<br>- the goal's run is queued with a future `wakeAt`.<br>`wakesAt` is the earliest of these |
+| **Stalled**   | the item is `open` and none of the above holds. This includes a goal whose last run simply ended with a reply                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 **A plain closing reply is progress, not a wait (D7).** When the goal's last run ended with bot text
 and no pending `ask` block, that only sets `lastProgressAt`. The goal is Stalled if nothing will wake
@@ -760,13 +762,12 @@ hub's bucket (5 calls, one more per 45 s), and a 429 blocks every call until its
    > you. Find it in your open work (or with scratchpad_list) and continue it. If you cannot make
    > progress, do one of these: ask Nat with ask_user, schedule a follow-up and record its id in the
    > item, or park the item with the reason in its notes.
-**No outside text is lifted into the nudge.** The title, notes and office id can come from a Connext
-Office task, an email or a bot. They are never copied into the system row or the task prompt. The bot
-reads the item from its own `<scratchpad_open>` context, where item text is already escaped as prompt
-data, or from `scratchpad_list`, a tool result the run instructions already treat as untrusted. The
-item id is a server-generated cuid, so it cannot carry instructions.
-
-**How the bot and Rakazo tell a nudge from Nat.**
+   > **No outside text is lifted into the nudge.** The title, notes and office id can come from a Connext
+   > Office task, an email or a bot. They are never copied into the system row or the task prompt. The bot
+   > reads the item from its own `<scratchpad_open>` context, where item text is already escaped as prompt
+   > data, or from `scratchpad_list`, a tool result the run instructions already treat as untrusted. The
+   > item id is a server-generated cuid, so it cannot carry instructions.
+   > **How the bot and Rakazo tell a nudge from Nat.**
 
 - **Trigger.** The run's trigger is `goal_nudge`. `isOwnerStartedRun` returns false for it (it is not
   `user`, `routine` or an owner's `follow_up`), so `taskPromptIsOutside` treats the prompt as outside
@@ -916,7 +917,7 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
       opens the `/app/focus` page. Reason: a Galaxy Fold's inner screen is 768 px and up, and Nat
       uses the minimized rail there. `useFocusOpensSheet()` (`fork/focus/focus-media.ts`, also
       exported from `fork-slots.tsx`) is the one place this is decided; the header button, the goal
-      badge and the coming bot menu "Goals" item read it. The roster's `mini` comes from the
+      badge and the bot menu "Goals" item read it. The roster's `mini` comes from the
       sidebar header, which already passes it to `ForkSidebarHeaderSlot`; the slot publishes it to
       a fork store, so no upstream file changes. Each open request is decided once, so turning the
       rail on or off with the sheet open leaves it open.
@@ -930,8 +931,8 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
       swipe down on its handle close it too. With the full sidebar from 768 px up the button opens
       `/app/focus`, as before. Deep links to `/app/focus` work at every width.
     - `openFocusSheet(botId?)` (exported from `focus-sheet.tsx` and `fork-slots.tsx`) opens the
-      sheet on a bot from anywhere in the shell, such as a future "Goals" item in a bot's
-      press-and-hold menu. With the full sidebar from 768 px up it opens `/app/focus?bot=<id>`
+      sheet on a bot from anywhere in the shell, such as the "Goals" item in a bot's chat menu
+      ("Phone badge and goal sheet" below). With the full sidebar from 768 px up it opens `/app/focus?bot=<id>`
       instead. It does nothing
       while no Focus button is mounted (switch off).
     - The page has no "Open full board" link: the sheet is the phone's quick look, the page the
@@ -991,6 +992,23 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
   - In the list and tiles the badge follows `useFocusOpensSheet()`: the sheet below 768 px, and
     `/app/focus?bot=<id>` with the full sidebar from 768 px up. (With the minimized rail on, the
     badge is the display-only mark above, and the Focus button opens the sheet at any width.)
+- **"Goals" in the bot's chat menu (Nat, 5 Dec 2026, T-3221 follow-up).** With the mini rail's
+  badge display-only, each bot's goals stay reachable from the bot itself: its chat menu
+  (right-click on desktop, press-and-hold on touch) has a "Goals" item, in every roster layout
+  (mini, list, tiles) and in search results. It follows `useFocusOpensSheet()` through
+  `openFocusSheet(botId)`: the Focus sheet filtered to that bot below 768 px or with the minimized
+  rail at any width, else `/app/focus?bot=<id>` (also the fallback where no sheet host is mounted).
+  When the bot's worst status is Needs you or Stalled, the item shows it and its count beside the
+  label ("Stalled" and its count, 1). Absent with the switch off and for group chats.
+  - Code: `fork/focus/goal-menu-item.tsx`, rendered by `ForkChatMenuSlot` in `fork-slots.tsx`.
+  - Upstream hook: `BotContextMenu` (`pages/shell/chat/bot-context-menu.tsx`) had no extension
+    point, so it gains one generic optional `extraItems` prop rendered after Snooze (3 lines plus a
+    type import), and `ChatContextMenu` (`chat-context-menu.tsx`) fills it with
+    `<ForkChatMenuSlot kind id onClose />` (1 line plus import).
+  - Tests: `fork/fork-chat-menu-slot.test.tsx` (switch off, group, no slot filler, page vs sheet)
+    and `e2e/fork/focus/focus-goals-menu.spec.ts` (390×844 rail on: long-press, Goals, sheet on the
+    bot; 1280×900 rail on: right-click, Goals, sheet on the bot; 1280×900 rail off: right-click,
+    Goals, `/app/focus?bot=<id>`).
 - **Code layout.** The badge is `apps/web/src/fork/focus/goal-badge.tsx`. `sidebar/` gains no file, and
   `phone-rail.tsx` is unchanged.
 
@@ -1513,14 +1531,14 @@ read** that serves `goals.list`.
 
 **Alternatives rejected.**
 
-- *Extend `scratchpad_list` with an `allBots` flag.* It would change an upstream tool's meaning and
+- _Extend `scratchpad_list` with an `allBots` flag._ It would change an upstream tool's meaning and
   result shape, mix the bot's own writable items with read-only data from other bots, and the result is
   in `OWN_STATE_RESULT_TOOLS`, so other bots' titles would not taint the run.
-- *A second, slimmer query for the tool.* Two query paths drift. The board's rules (D6, D7, the hub
+- _A second, slimmer query for the tool._ Two query paths drift. The board's rules (D6, D7, the hub
   rules from PR 3) would have to be kept in step by hand.
-- *Call the `goals.list` RPC from the tool.* Runs have no user session and the worker has no RPC
+- _Call the `goals.list` RPC from the tool._ Runs have no user session and the worker has no RPC
   client. Sharing the function gives the same result without a network hop or a fake actor.
-- *Put the tool in the always-listed core tools.* That changes the cached prefix for every run of
+- _Put the tool in the always-listed core tools._ That changes the cached prefix for every run of
   every bot. Most runs never need the board; `find_tool` finds it when they do.
 
 ### The switch, read at call time
@@ -1583,7 +1601,9 @@ prefix rule). The parameters are camelCase like `itemId` and `includeDone`.
       "office": { "id": "…", "url": "https://…" }
     }
   ],
-  "botRows": [{ "bot": { "id": "…", "name": "…" }, "status": "needs_you", "reason": "waiting_no_goal" }],
+  "botRows": [
+    { "bot": { "id": "…", "name": "…" }, "status": "needs_you", "reason": "waiting_no_goal" }
+  ],
   "nextOffset": 25
 }
 ```
@@ -1741,16 +1761,16 @@ compare its answer with the board.
 
 ### Risks and containment
 
-| Risk | Containment |
-| ---- | ----------- |
-| The tool and the board disagree | Both call `readSpaceGoalBoard` with the same inputs; a unit test compares their rows. |
-| The switch is read before `.env`, so the tool is missing, or offered but gated as a connector tool | Built after T-3202 and on its mechanism; the handler re-reads the switch; the load-order regression test checks definitions, the name set and dispatch together. |
-| Another bot's title carries injected instructions | Result marked `untrusted`; the run is tainted; notes are never included; the tool grants no write; the instructions already say other bots' content is data. |
-| Cross-space leakage | Space from the run only; every query space-filtered; `botId` is a filter, not a lookup; one error for all foreign ids; Postgres isolation test. |
-| An outside party in a channel run asks a bot to read out Nat's goals | Same exposure as `scratchpad_list` and `list_fleet` today in those runs, and titles only. Webhook runs ask Nat first by upstream default. O1 covers narrowing further. |
-| A bot calls it in a loop | Bounded: one read model call (about ten indexed queries) per call, a 10 KB result, and the run's existing step limits. No signal or write. |
-| Cached prefix grows for every run | Deferred tool: not in the listed schemas; reached with `find_tool`. |
-| Upstream rebase conflicts | Fork files only, through the existing registry; at most one marked hook, checked by `fork-hooks.test.mjs`. |
+| Risk                                                                                               | Containment                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The tool and the board disagree                                                                    | Both call `readSpaceGoalBoard` with the same inputs; a unit test compares their rows.                                                                                  |
+| The switch is read before `.env`, so the tool is missing, or offered but gated as a connector tool | Built after T-3202 and on its mechanism; the handler re-reads the switch; the load-order regression test checks definitions, the name set and dispatch together.       |
+| Another bot's title carries injected instructions                                                  | Result marked `untrusted`; the run is tainted; notes are never included; the tool grants no write; the instructions already say other bots' content is data.           |
+| Cross-space leakage                                                                                | Space from the run only; every query space-filtered; `botId` is a filter, not a lookup; one error for all foreign ids; Postgres isolation test.                        |
+| An outside party in a channel run asks a bot to read out Nat's goals                               | Same exposure as `scratchpad_list` and `list_fleet` today in those runs, and titles only. Webhook runs ask Nat first by upstream default. O1 covers narrowing further. |
+| A bot calls it in a loop                                                                           | Bounded: one read model call (about ten indexed queries) per call, a 10 KB result, and the run's existing step limits. No signal or write.                             |
+| Cached prefix grows for every run                                                                  | Deferred tool: not in the listed schemas; reached with `find_tool`.                                                                                                    |
+| Upstream rebase conflicts                                                                          | Fork files only, through the existing registry; at most one marked hook, checked by `fork-hooks.test.mjs`.                                                             |
 
 ### Out of scope
 

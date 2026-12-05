@@ -4,6 +4,7 @@ import { searchHitListKey } from "@rakazo/core";
 import { searchKindLabel } from "@rakazo/i18n/search";
 import { Button, ContextMenuTrigger } from "@rakazo/ui-web";
 import { Fragment } from "react";
+import { forkLongPressTapGuard } from "../../fork/touch/fork-long-press-tap-guard";
 import type { ChatMenuState, ChatMenuTarget } from "../shell/chat/chat-context-menu";
 import { ChatMenu } from "../shell/chat/chat-context-menu";
 
@@ -84,6 +85,8 @@ export function SpaceSearchResults({
         return (
           <ChatMenu key={key} target={chat} state={chatMenu}>
             <ContextMenuTrigger
+              // fork: a press and hold that opened the menu is not also a tap
+              {...forkLongPressTapGuard}
               render={row}
               // Focus the result so closing the menu returns focus here.
               onContextMenu={(event) => event.currentTarget.focus()}

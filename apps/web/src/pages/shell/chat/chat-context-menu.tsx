@@ -4,6 +4,7 @@ import { ContextMenu } from "@rakazo/ui-web";
 import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from "react";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { lazyOverlay } from "../../../components/ErrorBoundary";
+import { ForkChatMenuSlot } from "../../../fork/fork-slots";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import type { ShellDialogsState } from "../shell-dialogs";
 import type { SnoozeChat } from "../sidebar/use-chat-snooze";
@@ -130,6 +131,8 @@ export function ChatContextMenu({
     <BotContextMenu
       bot={chat}
       onClose={onClose}
+      // fork: focus board ("Goals" for a bot)
+      extraItems={<ForkChatMenuSlot kind={target.kind} id={chat.id} onClose={onClose} />}
       sections={sections}
       onTogglePinned={() => {
         onClose();
