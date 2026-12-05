@@ -14,6 +14,7 @@ import { FOCUS_PATH, FocusSheetHost, openFocusSheet } from "./focus/focus-sheet"
 import { useFocusEnabledSnapshot, useGoalsSummary } from "./focus/focus-state";
 import type { RosterTileLayout } from "./focus/goal-badge";
 import { GoalBadge } from "./focus/goal-badge";
+import { BotGoalsMenuItem } from "./focus/goal-menu-item";
 
 /*
  * The fork's slots in upstream UI (docs/plans/focus-board.md, "UI is slotted"). Each renders
@@ -95,6 +96,26 @@ export function ForkRosterTileBadge({
   return botId ? (
     <InApp>
       <GoalBadge botId={botId} layout={layout} />
+    </InApp>
+  ) : null;
+}
+
+/**
+ * Fork items in a chat's right-click or press-and-hold menu: "Goals" for a bot, nothing for a
+ * group. Upstream's `BotContextMenu` renders it through its `extraItems` slot.
+ */
+export function ForkChatMenuSlot({
+  kind,
+  id,
+  onClose,
+}: {
+  kind: "bot" | "group";
+  id: string;
+  onClose: () => void;
+}) {
+  return kind === "bot" ? (
+    <InApp>
+      <BotGoalsMenuItem botId={id} onClose={onClose} />
     </InApp>
   ) : null;
 }
