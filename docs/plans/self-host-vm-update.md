@@ -416,13 +416,18 @@ start and exit 9. The exceptions, where the trap does not start the unit:
 
 ### 3.3 Exit codes
 
+This table lists every code the two scripts can return; `update-vm.sh` and `rollback-vm.sh` share
+it. `OLD == NEW` (nothing newer on `origin/main`) is not a code of its own: it is a repair run
+(exit 0, or exit 2 when a held deferred migration would be applied), and a `NEW` that does not
+descend from the checkout is exit 3.
+
 One rule decides between the "down" and "degraded" codes: **6, 8, 9, 10 and 11 mean the unit is
 not running; 7 means it is running but a check failed**, whichever step got there.
 
 | Code | Meaning                                                    | Service state after exit         |
 | ---- | ---------------------------------------------------------- | -------------------------------- |
 | 0    | Updated (or repair run), started once (twice if the retry ran), smoke passed | running new code |
-| 2    | Preflight refused: tracked changes, branch, remote, lock, disk, systemd, unit shape, backend, Serve/bind/port settings, foreign port holder, a failed `DUE_DEFERRED` query, `NEW` is the rolled-back commit, or a repair run with due deferred migrations; for `rollback-vm.sh`, a held-back migration of the rolled-back run is already applied | untouched |
+| 2    | A usage error, or preflight refused: tracked changes, branch, remote, lock, disk, systemd, unit shape, backend, Serve/bind/port settings, foreign port holder, a failed `DUE_DEFERRED` query, `NEW` is the rolled-back commit, or a repair run with due deferred migrations; for `rollback-vm.sh`, a held-back migration of the rolled-back run is already applied | untouched |
 | 3    | Not a fast forward (step 2), or the fast-forward to the pinned `NEW` failed (step 6) | running old code (untouched, or restarted by the trap) |
 | 4    | Backup failed or was invalid                               | running old code (restarted by the trap) |
 | 5    | Install or generate failed; rolled back to `OLD`, and `OLD` passed the smoke test | running old code |
@@ -432,6 +437,8 @@ not running; 7 means it is running but a check failed**, whichever step got ther
 | 9    | `node_modules` may not match the tree: the exit-5 rollback's install or generate on `OLD` failed (after one retry), or the script was interrupted between moving the tree and a successful install and generate. Not started on purpose | **down**; tree on `OLD` (or on `NEW` if interrupted; the output says which); `deps-untrusted` marker set |
 | 10   | The run stopped the unit and failed before its dump (exit 4's causes), while a held deferred migration in the tree is due: the trap's start would apply it with no dump from this run. Not started on purpose | **down**; fix the backup, then run `update-vm.sh` again (it dumps before it starts) |
 | 11   | `rollback-vm.sh --restore-db`: a rename failed halfway and renaming back failed too, so no database has the live name. Not started on purpose | **down**; both database names printed; Nat decides |
+| 130, 143 | Interrupted by SIGINT or SIGTERM (`finish` still runs). Between the stop and the start it becomes 9 or 10 under those exits' conditions | between the stop and the start: as exit 4 (the trap restarts the unit; **down** if it was down before the run); after the start: as the start left it |
+| other (e.g. 1) | A command failed unexpectedly under `set -e`; `finish` runs as for any exit, with the failing command's code, and the run log has its output. Not a planned outcome: report it as a bug | as for 130/143 |
 
 **Exits 6, 8, 9, 10 and 11 leave the app down until a person acts.** There is no pager on this
 instance, so the alert is the run itself: the script is only ever run by Nat or by a bot Nat asked

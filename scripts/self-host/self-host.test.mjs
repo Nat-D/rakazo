@@ -1233,6 +1233,9 @@ describe("T1: failures after the stop", { concurrency: 4 }, () => {
       const r = await w.update();
       assert.equal(r.code, 8, r.all);
       assert.equal(w.starts(), 1, "systemd's own restart never ran");
+      // Exit 8 comes from the failed unit itself, not from the smoke deadline running out.
+      assert.match(r.stdout, /checks\s+unit failed ✗/);
+      assert.ok(!/unit not active \(/.test(r.stdout), r.stdout);
       assert.ok(!w.calls().includes("AUTO-RESTART"));
       assert.deepEqual(w.db("seen"), [DEFERRED]);
       assert.ok(!w.db("applied").includes(DEFERRED));
@@ -1255,6 +1258,7 @@ describe("T1: failures after the stop", { concurrency: 4 }, () => {
       assert.equal(r.code, 8, r.all);
       assert.equal(w.starts(), 1);
       assert.ok(!w.calls().includes("AUTO-RESTART"));
+      assert.ok(!/unit not active \(/.test(r.stdout), r.stdout);
       assert.equal(w.unitState(), "inactive");
       assert.ok(!w.db("applied").includes(DEFERRED));
       assert.match(r.stdout, /systemd restarted the unit after the start/);
