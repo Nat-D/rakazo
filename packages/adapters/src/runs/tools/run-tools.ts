@@ -6,6 +6,8 @@ import {
   isTerminatingReplyResult,
 } from "../../approvals/approval-effect.js";
 import { argumentGiven } from "../../bots/update-bot-patch.js";
+// fork: focus board
+import { forkWrapToolHandlers } from "../../fork/fork-tool-extensions.js";
 import { listChatTranscripts, readChatMeeting } from "../../meetings/meeting-chat.js";
 import {
   meetingTranscriptArgs,
@@ -95,6 +97,8 @@ const TOOL_HANDLERS = new Map<string, ToolHandler>([
   ...personalCalendarTools.map(({ name }) => [name, calendarTool] as const),
   ...[...PAGE_BROWSER_TOOL_NAMES].map((name) => [name, pageBrowserTool] as const),
 ]);
+// fork: focus board
+forkWrapToolHandlers(TOOL_HANDLERS);
 
 function toolHandler(name: string): ToolHandler {
   return (

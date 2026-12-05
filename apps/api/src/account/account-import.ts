@@ -47,6 +47,8 @@ import { pageViewerCode } from "@rakazo/page-kit/compile";
 import { isPageIcon } from "@rakazo/page-kit/icon-names";
 import { checkPageSource, pageAbilities } from "@rakazo/page-kit/validate";
 import type { Hono } from "hono";
+// fork: focus board
+import { importForkAccountRecord, isForkAccountRecord } from "../fork/fork-account-import.js";
 import { cancelBody } from "../http/http-body.js";
 import type { SpaceDeletionDeps } from "../spaces/space-deletion.js";
 import { deleteSpaceWithContent } from "../spaces/space-deletion.js";
@@ -601,6 +603,9 @@ class AccountImporter implements ArchiveSink {
     const { prisma } = this.deps;
     const { spaceId } = space;
     const userId = this.actor.userId;
+    // fork: focus board
+    if (isForkAccountRecord(record))
+      return importForkAccountRecord(prisma, spaceId, record, (id) => space.ids.get(id));
     const newId = () => {
       if (space.ids.has(record.id)) throw unreadable();
       const id = randomUUID();

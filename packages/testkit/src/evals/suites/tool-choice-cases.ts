@@ -1,4 +1,6 @@
 import type { ComputerScript } from "../scripted-shell.js";
+// fork: focus board
+import { FORK_GOAL_LINK_CASES } from "./fork/fork-goal-links-cases.js";
 import type { ToolChoiceCase } from "./tool-choice.js";
 import { toolChoiceEvalCase } from "./tool-choice.js";
 
@@ -840,6 +842,8 @@ export const TOOL_CHOICE_DEFINITIONS: ToolChoiceCase[] = [
       callsMustNot: [COMMAND_SECRET],
     },
   },
+  // fork: focus board
+  ...FORK_GOAL_LINK_CASES,
 ];
 
 export const TOOL_CHOICE_CASES = TOOL_CHOICE_DEFINITIONS.map(toolChoiceEvalCase);

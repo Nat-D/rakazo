@@ -1,3 +1,6 @@
+// fork: focus board
+import { FORK_TRANSFER_TABLE_PLANS } from "../../fork/fork-transfer-tables.js";
+
 /**
  * Which rows of every table move with a set of Spaces. Selectors are SQL conditions over the
  * table's own columns with these parameters: `$1` the Space ids, `$2` the members' user ids,
@@ -331,6 +334,8 @@ export const TABLE_PLANS: Readonly<Record<string, TablePlan>> = {
   _prisma_migrations: { skip: INSTALL },
   // Made by the migration runner only once it holds back a deferred migration.
   _deferred_migrations: { skip: INSTALL, optional: true },
+  // fork: focus board
+  ...FORK_TRANSFER_TABLE_PLANS,
 };
 
 /** Tables that moving rows point at; their rows are read last, with `$4` the ids pointed at. */

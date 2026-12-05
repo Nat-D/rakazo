@@ -5,6 +5,11 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./fork": {
+      "types": "./src/fork/index.ts",
+      "development": "./src/fork/index.ts",
+      "default": "./src/fork/index.ts"
+    },
     ".": {
       "types": "./src/index.ts",
       "development": "./src/index.ts",

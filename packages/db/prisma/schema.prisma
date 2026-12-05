@@ -3552,3 +3552,25 @@ model MeetingCalendarBooking {
   @@index([sessionId])
   @@map("meeting_calendar_bookings")
 }
+
+// ---- fork: focus board ----
+// Fork-only models (docs/plans/focus-board.md). They hold plain ids and declare no relation, so
+// no upstream model changes; foreign keys and cascades are in the fork migrations' SQL.
+
+/// One scratchpad item's links to the work done for it elsewhere, keyed by the item.
+model ForkGoalLink {
+  itemId        String   @id
+  spaceId       String
+  botId         String
+  hubTaskIds    String[] @default([])
+  officeTaskId  String?
+  officeTaskUrl String?
+  nudgePaused   Boolean  @default(false)
+  /// The run that last added or updated the item through a tool.
+  lastRunId     String?
+  updatedAt     DateTime @updatedAt
+
+  @@index([spaceId, botId])
+  @@map("fork_goal_links")
+}
+// ---- end fork: focus board ----
