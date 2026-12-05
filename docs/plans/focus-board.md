@@ -923,8 +923,10 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
       rail on or off with the sheet open leaves it open.
     - The button opens the board as a bottom sheet (`fork/focus/focus-sheet.tsx`, like the goal
       badge's sheet: `side="bottom"`, `max-h-[80vh]`, scrollable, title "Focus") instead of
-      navigating. On wide screens both sheets are centred and capped at `max-w-lg`, never edge to
-      edge. The sheet holds the board's rows for every bot, worst first, with the
+      navigating. The goal badge's sheet is centred and capped at `max-w-lg` on wide screens. The
+      Focus sheet follows the screen width (Nat, 5 Dec 2026): edge to edge below 640 px, then
+      `92vw` centred, capped at the page's content width (`max-w-4xl`, 896 px), so rows and bot
+      chips use the room. The sheet holds the board's rows for every bot, worst first, with the
       same row actions, lazily loaded from `FocusPage.tsx` (`FocusSheetBoard`). An "Open full
       board" link goes to `/app/focus`, keeping the picked bot. Anything in the sheet that
       navigates (Open chat, a bot's name, Open full board) closes it, and Escape, the overlay and a
@@ -1282,8 +1284,9 @@ touches and why, copied from the tables above.
   the page, and the bot chips follow and write `?bot=`. In the mini rail (1400 and 768 px wide) the
   badge opens its Goals sheet and the button the Focus sheet.
 - **`focus-sheet-wide.spec.ts`** at 1280×900 and 880×1000 (Fold-like): with the mini rail the
-  button opens the sheet, centred and at most 512 px wide, with the bot chips; with the full
-  sidebar it opens `/app/focus`.
+  button opens the sheet with the bot chips, centred, wider than 512 px, inside the screen with a
+  margin, capped at 896 px (reached at 1280), rows filling it and every chip shown; with the full
+  sidebar it opens `/app/focus`. At 390 px the sheet runs edge to edge.
 - **Unit (`focus-sheet.test.tsx`):** chip filtering and `?bot=` sync on the page, the sheet below
   768 px and with the mini rail at any width, `openFocusSheet` with a bot preselected, the page
   with the full sidebar from 768 px up, the badge following the same rule, and an open sheet

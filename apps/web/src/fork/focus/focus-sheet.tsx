@@ -148,8 +148,9 @@ function FocusSheetOwner() {
       <SheetContent
         side="bottom"
         data-focus-sheet
-        // Centred and capped on wide screens (a Fold's inner screen, a tablet, a desktop rail).
-        className="mx-auto max-h-[80vh] w-full max-w-lg gap-0 overflow-auto rounded-t-2xl pb-4 sm:border-x"
+        // Edge to edge on a phone. From 640 px up it grows with the screen, with a small margin
+        // each side, up to the /app/focus page's content width (max-w-4xl), so the two look alike.
+        className="mx-auto max-h-[80vh] w-full gap-0 overflow-auto rounded-t-2xl pb-4 sm:w-[92vw] sm:max-w-4xl sm:border-x"
         style={dragY ? { transform: `translateY(${dragY}px)`, transition: "none" } : undefined}
       >
         <div
