@@ -9,6 +9,9 @@ case $url in
 esac
 [[ $(unit_state) == active ]] || exit 7
 case $url in
+  http://127.0.0.1:3100/* | http://127.0.0.1:7091/*) knob moved-ports && exit 7 ;;
+esac
+case $url in
   http://127.0.0.1:3100/health) knob api-down && exit 22 ;;
   http://127.0.0.1:3100/ready | http://127.0.0.1:7091/health) ;;
   *) exit 7 ;;

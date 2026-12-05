@@ -302,8 +302,12 @@ connection strings.
 3. **Stop:** `systemctl --user stop rakazo.service`. Wait up to 30 s for 5173, 3100 and 7091 to be
    free. If a port is still held by a process in the unit's own cgroup, run
    `systemctl --user kill --signal=SIGKILL rakazo.service` (scoped to that unit, nothing else) and
-   wait 10 s more. If anything still holds a port, print pid and command name, exit 6 (section 3.3).
-   With `RAKAZO_DEV_TAILNET=1`, this stop has turned Serve off (section 6).
+   wait 10 s more. With `KillMode=mixed` that command exits non-zero (`Failed to send signal
+   SIGKILL to auxiliary processes: Invalid argument`) while the unit's processes still die (T5), so
+   its exit status is logged and the ports decide. If anything still holds a port, print pid and
+   command name, exit 6 (section 3.3). With `RAKAZO_DEV_TAILNET=1`, a plain stop has turned Serve
+   off (section 6). Serve is read before this step; when the unit is not active then, the smoke
+   test expects the Serve state the unit sets instead of that reading (section 6).
 4. **Postgres is up** (section 4): check that the backend P2 recorded is running and is the same
    instance as before the stop. Never start a second Postgres.
 5. **Back up** (section 4). Exit 4 if it fails.
@@ -327,9 +331,18 @@ connection strings.
    exit-5 path and in `rollback-vm.sh`.
 9. **Prepare the single start:** if `NEW_DEFERRED` is not empty, or `--clear-vite-cache` was
    given, delete the Vite dependency cache now (section 8), because there will be no retry.
-10. **Start once:** record `T0_CURSOR` (`journalctl --user --show-cursor -n0`) and `T0_MS`
-    (`date +%s%3N`), then `systemctl --user restart rakazo.service`. The unit is stopped, so this
-    starts it; `dev.mjs` migrates and starts the services.
+10. **Start once:** check again that 5173, 3100 and 7091 are free: step 3's check was before the
+    backup and install, and a process that bound a port since then makes `dev.mjs` silently move
+    all three ports one block up (T5 saw 5183, 3110 and 7101, with Serve pointed at 5183). A held
+    port is exit 6, not started. Then load a runtime drop-in,
+    `$XDG_RUNTIME_DIR/systemd/user/rakazo.service.d/zz-rakazo-update-no-restart.conf` with
+    `Restart=no`, and `systemctl --user daemon-reload` (section 7.1: the unit's own
+    `Restart=on-failure` would follow a crash with a second start on `NEW`). The unit file is not
+    changed; the drop-in is removed, with another reload, when the script exits. Record
+    `T0_CURSOR` (`journalctl --user --show-cursor -n0`) and `T0_MS` (`date +%s%3N`), then
+    `systemctl --user restart rakazo.service` and read `NRestarts`. The unit is stopped, so this
+    starts it; `dev.mjs` migrates and starts the services. The exit-5 path, the cache retry,
+    `rollback-vm.sh` and the trap's start go through the same function.
 11. **Smoke** (section 9), with at most one retry under the rule in section 7.
 12. **Summary** to stdout, also appended to the run log:
 
@@ -403,8 +416,8 @@ start and exit 9. The exceptions, where the trap does not start the unit:
 
 ### 3.3 Exit codes
 
-One rule decides between the "down" and "degraded" codes: **6, 8 and 9 mean the unit is not
-running; 7 means it is running but a check failed**, whichever step got there.
+One rule decides between the "down" and "degraded" codes: **6, 8, 9, 10 and 11 mean the unit is
+not running; 7 means it is running but a check failed**, whichever step got there.
 
 | Code | Meaning                                                    | Service state after exit         |
 | ---- | ---------------------------------------------------------- | -------------------------------- |
@@ -413,24 +426,33 @@ running; 7 means it is running but a check failed**, whichever step got there.
 | 3    | Not a fast forward (step 2), or the fast-forward to the pinned `NEW` failed (step 6) | running old code (untouched, or restarted by the trap) |
 | 4    | Backup failed or was invalid                               | running old code (restarted by the trap) |
 | 5    | Install or generate failed; rolled back to `OLD`, and `OLD` passed the smoke test | running old code |
-| 6    | A port is still held after the stop and the unit-scoped kill | **down**; holder printed (below) |
+| 6    | A port is still held after the stop and the unit-scoped kill; or one was taken after that check and before the start (not started); or `dev.mjs` moved off the default ports after the start (the unit is stopped at once) | **down**; holder printed (below) |
 | 7    | The unit is active, but a smoke check failed (on `NEW`, after the retry if one was allowed; or on `OLD` after exit-5 handling) | running, **degraded** |
-| 8    | The unit failed to start, or went to `failed` or `inactive` during the smoke test | **down**; filtered journal lines (section 10) |
+| 8    | The unit failed to start, or went to `failed` or `inactive` during the smoke test, or systemd restarted it after the script's start (`NRestarts` grew or `auto-restart`; the unit is stopped at once, section 7.1) | **down**; filtered journal lines (section 10) |
 | 9    | `node_modules` may not match the tree: the exit-5 rollback's install or generate on `OLD` failed (after one retry), or the script was interrupted between moving the tree and a successful install and generate. Not started on purpose | **down**; tree on `OLD` (or on `NEW` if interrupted; the output says which); `deps-untrusted` marker set |
+| 10   | The run stopped the unit and failed before its dump (exit 4's causes), while a held deferred migration in the tree is due: the trap's start would apply it with no dump from this run. Not started on purpose | **down**; fix the backup, then run `update-vm.sh` again (it dumps before it starts) |
+| 11   | `rollback-vm.sh --restore-db`: a rename failed halfway and renaming back failed too, so no database has the live name. Not started on purpose | **down**; both database names printed; Nat decides |
 
-**Exits 6, 8 and 9 leave the app down until a person acts.** There is no pager on this instance, so
-the alert is the run itself: the script is only ever run by Nat or by a bot Nat asked to run it
-(section 16), and the person or bot running it must relay a non-zero exit to Nat at once. The last
-line printed for 6, 8 and 9 starts with `RAKAZO IS DOWN:` and names the next command, so a bot can pass
-it on unchanged. The script also writes `down-since` in `~/.local/state/rakazo-update/`, and the
-next run of either script prints it first. With `RAKAZO_DEV_TAILNET=1`, Serve is normally off in
-all three cases (section 6, with the exception T5 step 4 checks).
+**Exits 6, 8, 9, 10 and 11 leave the app down until a person acts.** There is no pager on this
+instance, so the alert is the run itself: the script is only ever run by Nat or by a bot Nat asked
+to run it (section 16), and the person or bot running it must relay a non-zero exit to Nat at once.
+The last line printed for 6, 8, 9, 10 and 11 starts with `RAKAZO IS DOWN:` and names the next
+command, so a bot can pass it on unchanged. The script also writes `down-since` in
+`~/.local/state/rakazo-update/`, and the next run of either script prints it first. With
+`RAKAZO_DEV_TAILNET=1`, Serve is off in these cases when a plain stop ended the unit, and stays on
+when the unit-scoped SIGKILL did (section 6, as T5 step 4 observed).
 
 For exit 6 specifically: the script kills only processes in `rakazo.service`'s own cgroup, through
 `systemctl --user kill`, which cannot reach anything else. A holder outside the unit is never
 killed: it could be another checkout or a person's session. Because preflight already refused
 foreign holders while the service was up, exit 6 means something bound a port during the stop
-window. The printed next step is: stop that process, then `systemctl --user start rakazo.service`.
+window, or later during the backup or install. Step 10 checks again right before the start; and
+if a port is taken between that check and `dev.mjs`'s `choosePorts()`, the smoke test notices the
+move (`dev.mjs`'s `[dev] Open …:<port>` journal line names another web port, or the unit listens
+one `PORT_STEP` block up while a default port has no listener of its own), stops the unit at once
+and exits 6 instead of waiting out the 300 s deadline. The printed next step is: stop that
+process, then `systemctl --user start rakazo.service`; after a move the start has already run the
+migrations, and the line names anything it held back, which the next start applies.
 
 ### 3.4 The scripts never run from the checkout they change
 
@@ -563,15 +585,20 @@ Facts, from `dev.mjs`, which apply to phase 1 as well as phase 2:
 - **With `RAKAZO_DEV_TAILNET=1`:** `dev.mjs` owns Serve for the web port. A stop turns it off
   when `dev.mjs` reaches its `exit` handler (section 2); every successful start turns it on again
   after the migration. So the update (step 3 → step 10), the cache retry, the exit-3/4/5 restarts
-  on `OLD`, and the rollback normally all toggle Serve. During downtime the phone then gets a
-  Tailscale connection error, not a stale stack. **After exit 6, 8 or 9, Serve normally stays off**
-  until the unit starts successfully. Today's manual restarts already behave this way.
-- **When the handler does not run** (a SIGKILL from systemd's `TimeoutStopSec` or from step 3's
-  unit-scoped kill, or if `dev.mjs` does not end its event loop on SIGTERM), Serve stays on and
-  points at a closed port during downtime: the phone gets a proxy error instead. The next start's
-  `tailscale serve --bg` sets the same configuration again, so the before/after comparison below
-  still holds. T5 step 4 records Serve's state after a plain `systemctl --user stop` and after the
-  unit-scoped kill. The README states what T5 observed, not what the code suggests.
+  on `OLD`, and the rollback all toggle Serve. During downtime the phone then gets a Tailscale
+  connection error, not a stale stack. **After exit 6, 8, 9, 10 or 11, Serve stays off** until the
+  unit starts successfully, unless the unit-scoped kill ended it (below). Today's manual restarts
+  already behave this way.
+- **What T5 step 4 observed** on a scratch VM whose user unit matches the live one (no `ExecStop`,
+  `KillMode=mixed`, `TimeoutStopSec=30`, `Restart=on-failure`, `RestartSec=10`, compose backend):
+  a plain `systemctl --user stop rakazo.service` calls `tailscale serve --https=5173 off`, so Serve
+  is off while the unit is down. The unit-scoped `systemctl --user kill --signal=SIGKILL
+  rakazo.service` makes no `off` call, so Serve stays on and points at a closed port (a proxy
+  error on the phone). With `KillMode=mixed` that kill also prints `Failed to send signal SIGKILL
+  to auxiliary processes: Invalid argument` and exits non-zero while the unit's processes still
+  die, so the scripts do not treat its exit status as a failure; the port check decides. The next
+  start's `tailscale serve --bg` sets the same configuration again, so the comparison below still
+  holds. The same applies to a SIGKILL from systemd's `TimeoutStopSec`.
 - **Without it:** Serve was configured by hand (persistent `--bg`) and stays on. During downtime
   the phone gets a proxy error, and after exit 6, 8 or 9 it keeps getting one.
 
@@ -579,6 +606,16 @@ The script **never runs `tailscale serve` or `tailscale funnel` with arguments t
 configuration**. It does not take over, pin or disable `dev.mjs`'s toggling. It only reads
 `tailscale serve status --json`, before step 3 and after the smoke test. The smoke test fails
 (exit 7) if the set of HTTPS ports and their loopback targets differs from before the stop.
+
+That comparison only makes sense when the unit was active before the stop. When it was not
+(`down-since` after an earlier exit, or the unit stopped by hand), the reading before the stop is
+Serve while down, without the web port, and every successful start would "differ" (T5 saw exit 7
+on a healthy app, for `update-vm.sh` after exit 10 and for `rollback-vm.sh` after exit 7/8). Then,
+with `RAKAZO_DEV_TAILNET=1`, the smoke test compares with what the unit sets instead: every other
+HTTPS port and target as read, and the web port proxied to `http://127.0.0.1:5173` (its TCP entry
+marking HTTPS allowed), nothing else on it. Without `RAKAZO_DEV_TAILNET`, Serve is hand-made and
+not touched by a stop, so the reading is compared as it is. When the unit was active, the reading
+is always compared as it is; the check is never skipped.
 This plan proposes no change to Tailscale Serve or Funnel configuration in any phase. Whether
 Serve should stay owned by `dev.mjs` or become a persistent, hand-made setting (so that a failed
 start shows a proxy error rather than no service) is D3, Nat's decision, made and carried out by
@@ -600,7 +637,13 @@ script causes is counted:
   same today.
 
 So the script keeps to **at most one start on `NEW` per update whenever `NEW_DEFERRED` is
-non-empty**. When it is empty, a second start on `NEW` is a no-op for migrations: nothing was held,
+non-empty**. That includes systemd's own starts: with the unit's `Restart=on-failure`, a crash
+after the script's start is followed by another start `RestartSec` later, and the unit loops in
+`activating (auto-restart)` without reaching `failed` (T5 saw 29 restarts in 5 minutes, so a held
+migration would be applied at the second). Step 10 therefore starts under a runtime `Restart=no`
+drop-in, and the smoke test, at every wait, stops the unit and exits 8 if `NRestarts` grew since
+the start or the sub-state is `auto-restart` (the fallback when the drop-in could not be loaded).
+When it is empty, a second start on `NEW` is a no-op for migrations: nothing was held,
 so nothing new becomes due. That is the only case in which the cache retry is allowed.
 
 The retry decision uses two signals, and either one blocks the retry:
@@ -628,7 +671,8 @@ the retry would not add anything. A failing smoke test then exits 7 at once and 
 | Update after a code-only rollback | the newly pinned `NEW` | Holds the rolled-back update's deferred migrations back again (they are in `NEW_DEFERRED`, new in `OLD..NEW`, and unseen), so this update can be rolled back code-only too. If `NEW` is still the rolled-back commit, refused without `--allow-rolled-back` (step 2). |
 | Exit 9 | none | No start: the unit stays down until the next update's install succeeds. |
 | Repair run (`OLD == NEW`) | `NEW` | Applies `DUE_DEFERRED`; refused without `--apply-deferred` (step 2). |
-| Manual restart, VM reboot, systemd restart-on-failure | current | Applies anything held. Unchanged from today and outside the script; the README says so. |
+| systemd restart-on-failure after the script's start | — | Prevented: the start runs under a runtime `Restart=no` drop-in until the script exits; a restart that happens anyway stops the unit, exit 8. |
+| Manual restart, VM reboot, systemd restart-on-failure outside a run | current | Applies anything held. Unchanged from today and outside the script; the README says so. |
 
 *Rejected:* holding the deferral across restarts with `RAKAZO_DEPLOYED_MIGRATIONS`. It would make
 the hold depend on releases instead of runs, but it must reach `dev.mjs` through the unit's
@@ -674,7 +718,11 @@ overall deadline is `RAKAZO_UPDATE_SMOKE_TIMEOUT` (default 300 s), since the mig
 Vite's optimise all happen inside it.
 
 1. **Unit active:** `systemctl --user is-active rakazo.service`, polled every 2 s. `failed` or
-   `inactive` at any point during the smoke test → exit 8.
+   `inactive` at any point during the smoke test → exit 8. At every wait in checks 1–7 and before
+   the summary, two fast paths stop the unit at once: a restart by systemd (`NRestarts` above its
+   value after the start, or sub-state `auto-restart`) → exit 8; `dev.mjs` off the default ports
+   (its `[dev] Open …:<port>` line names another web port, or the unit listens a `PORT_STEP`
+   multiple above a default port while a default port has no listener of its own) → exit 6.
 2. **API:** `curl -fsS --max-time 5 http://127.0.0.1:3100/health` → 200, retried every 3 s until
    the deadline (the migration runs before the api listens). Then `/ready` → 200.
 3. **Supervisor:** `http://127.0.0.1:7091/health` → 200.
@@ -720,7 +768,8 @@ Vite's optimise all happen inside it.
    `_prisma_migrations` row count before step 5 and after the smoke test goes in the summary. A
    failed migrate makes `dev.mjs` exit, so the unit fails (exit 8).
 10. **Serve unchanged** (section 6): `tailscale serve status --json`, reduced to ports and loopback
-    targets, equals the pre-stop reading. A difference → exit 7.
+    targets, equals the pre-stop reading; or, when the unit was not active before the stop and
+    `RAKAZO_DEV_TAILNET=1`, is what the unit sets. A difference → exit 7.
 11. **Informational, non-fatal: tailnet reachability.** `curl -fsS --max-time 10` the Serve HTTPS
     host on the web port. Shown as ✓ or ⚠; no effect on the exit code.
 
@@ -798,7 +847,22 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
     stop → `systemctl --user kill` only, then success. A foreign holder appearing after the stop →
     exit 6, no start, a `RAKAZO IS DOWN:` last line, and `down-since` written.
   - **Serve:** the `tailscale` shim is only ever called with `status`/`serve status` arguments. A
-    differing Serve reading after the start → exit 7.
+    differing Serve reading after the start → exit 7. The shim keeps Serve's state as T5 saw it:
+    a plain stop turns 5173 off, the unit-scoped kill does not (and exits non-zero, as with
+    `KillMode=mixed`, which the run survives). After exit 10, the next update passes the Serve
+    check (0); so does a rollback after exit 8 left the unit failed. With the unit down before the
+    run and the start pointing Serve elsewhere → still exit 7.
+  - **Restart=on-failure** (the shim unit has the live unit's settings and emulates systemd's
+    automatic restart, one start every few queries): a crashing start on `NEW` with a new
+    `-- deferred` migration → exit 8 after exactly one start, the migration still only seen; the
+    runtime drop-in was loaded before the start and is gone after the run. With `daemon-reload`
+    failing (no drop-in), the pending `auto-restart` is caught and the unit stopped before
+    systemd's start (exit 8); a restart that already ran (`NRestarts` grew, unit active again) →
+    unit stopped, exit 8. The same for `rollback-vm.sh`'s start.
+  - **Ports taken late:** a foreign listener appearing during install → exit 6, no start,
+    `RAKAZO IS DOWN:`, `down-since` code 6. `dev.mjs` moving to 5183/3110/7101 at the start (seen
+    from its journal line, or from the unit's listeners alone) → the unit is stopped, exit 6,
+    well before the smoke deadline.
   - Dirty tracked file → exit 2, nothing else runs. An untracked `.env.bak-x` → the run proceeds,
     and the file's hash is unchanged.
   - Not a fast forward → exit 3 before `stop`.
@@ -906,7 +970,13 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
      an empty store). Check the service and shim-Serve state after each. Also record the Serve
      state (the shim's calls) after a plain `systemctl --user stop rakazo.service` and after the
      unit-scoped SIGKILL: whether `serve --https=<port> off` was called. That result replaces the
-     "normally" in section 6, in the README.
+     "normally" in section 6, in the README. **First rehearsal:** a plain stop calls
+     `serve --https=5173 off`; the SIGKILL does not (section 6). It found three bugs, fixed since
+     and covered by T1: a crash on `NEW` looped under `Restart=on-failure` (exit 7 after 300 s
+     instead of 8, with up to 29 migration runs; section 7.1); a port taken during the backup or
+     install made `dev.mjs` move to 5183/3110/7101 (exit 7 after 300 s instead of 6; step 10); and
+     a run starting while the unit was down failed the Serve check on a healthy app (section 6).
+     Repeat step 4 with the fixes before P4.
   5. The phase-2 numbers, if D2 is (b) or (c): the size and pull time of the fork's app image, and,
      only if the build fallback is kept, the time and peak memory of the Compose image build on a
      VM of the same size (section 13).

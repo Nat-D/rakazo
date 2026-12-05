@@ -509,6 +509,11 @@ async function makeWorld({
     "[Service]",
     "ExecStartPre=/usr/bin/docker compose -p rakazo -f infra/compose/docker-compose.yml up -d postgres",
     "ExecStart=/usr/bin/pnpm dev",
+    // As the live unit (T5): no ExecStop, systemd restarts a crash after 10 s.
+    "KillMode=mixed",
+    "TimeoutStopSec=30",
+    "Restart=on-failure",
+    "RestartSec=10",
     `EnvironmentFile=${envFile}`,
     'Environment="RAKAZO_UNIT_SECRET=sentinel-unit-7f3a"',
   ];
@@ -1129,6 +1134,9 @@ describe("T1: failures after the stop", { concurrency: 4 }, () => {
       const r = await w.update();
       assert.equal(r.code, 0, r.all);
       assert.match(w.calls(), /systemctl --user kill --signal=SIGKILL rakazo.service/);
+      // KillMode=mixed: the kill exits non-zero with this message, and that is not a failure.
+      assert.match(r.log, /Failed to send signal SIGKILL to auxiliary processes: Invalid argument/);
+      assert.ok(!r.stdout.includes("Failed to send signal"), r.stdout);
     }));
 
   test("a foreign listener after the stop: exit 6, no start, RAKAZO IS DOWN", () =>
@@ -1141,6 +1149,62 @@ describe("T1: failures after the stop", { concurrency: 4 }, () => {
       assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN: a port is still held/);
       assert.ok(w.stateFile("down-since"));
     }));
+
+  test("a port taken after the stop's check (during install): exit 6 before any start, RAKAZO IS DOWN", () =>
+    withWorld({}, async (w) => {
+      w.push(migration("20261204000000_add"));
+      w.knob("foreign-on-install");
+      const r = await w.update();
+      assert.equal(r.code, 6, r.all);
+      assert.equal(w.starts(), 0);
+      assert.ok(
+        !callsAfter(w.calls().split("\n"), "systemctl --user stop rakazo.service").some((l) =>
+          /systemctl --user (re)?start/.test(l),
+        ),
+      );
+      assert.match(
+        r.stdout,
+        /a port was taken after the stop, before the start:\n {2}port 5173 pid 999/,
+      );
+      assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN: a port was taken after the stop/);
+      assert.equal(w.stateKey("down-since", "code"), "6");
+    }));
+
+  for (const [how, onStart] of [
+    [
+      "dev.mjs's journal line",
+      'touch "$SHIM_STATE/knobs/foreign" "$SHIM_STATE/knobs/moved-ports"\n',
+    ],
+    [
+      "the unit's listeners alone",
+      'touch "$SHIM_STATE/knobs/foreign" "$SHIM_STATE/knobs/moved-ports"\nsed -i "/Open https/d" "$SHIM_STATE/journal"\n',
+    ],
+  ]) {
+    test(`dev.mjs moving off the default ports (seen from ${how}): the unit is stopped at once, exit 6`, () =>
+      withWorld({}, async (w) => {
+        w.push(migration("20261204000000_add"));
+        w.knob("on-start", onStart);
+        // The 8 s deadline would end in exit 7 if the move were not caught.
+        const r = await w.update();
+        assert.equal(r.code, 6, r.all);
+        assert.equal(w.starts(), 1);
+        assert.equal(w.unitState(), "inactive");
+        const afterStart = callsAfter(
+          w.calls().split("\n"),
+          "systemctl --user restart rakazo.service",
+        );
+        assert.ok(
+          afterStart.includes("systemctl --user stop rakazo.service"),
+          afterStart.join("\n"),
+        );
+        assert.match(r.stdout, /dev\.mjs moved to (web port 5183|port\(s\) 5183,3110,7101)/);
+        assert.match(
+          lastLine(r.stdout),
+          /^RAKAZO IS DOWN: a port was taken after the stop \(5173 \(pid 999/,
+        );
+        assert.equal(w.stateKey("down-since", "code"), "6");
+      }));
+  }
 
   test("a different Serve reading after the start exits 7", () =>
     withWorld({}, async (w) => {
@@ -1159,6 +1223,58 @@ describe("T1: failures after the stop", { concurrency: 4 }, () => {
       const r = await w.update();
       assert.equal(r.code, 8, r.all);
       assert.match(r.stdout, /Error: the dev server failed/);
+      assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN:/);
+    }));
+
+  test("a crash on NEW with Restart=on-failure: one start only, exit 8, the held migration still held", () =>
+    withWorld({}, async (w) => {
+      w.push(migration(DEFERRED, true));
+      w.knob("start-result", "failed");
+      const r = await w.update();
+      assert.equal(r.code, 8, r.all);
+      assert.equal(w.starts(), 1, "systemd's own restart never ran");
+      assert.ok(!w.calls().includes("AUTO-RESTART"));
+      assert.deepEqual(w.db("seen"), [DEFERRED]);
+      assert.ok(!w.db("applied").includes(DEFERRED));
+      assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN:/);
+      // The start ran under the runtime Restart=no drop-in, which is gone again afterwards.
+      const calls = w.calls().split("\n");
+      const reload = calls.indexOf("systemctl --user daemon-reload");
+      assert.ok(reload >= 0 && reload < calls.indexOf("systemctl --user restart rakazo.service"));
+      assert.equal(calls.lastIndexOf("systemctl --user daemon-reload") > reload, true);
+      assert.ok(!existsSync(path.join(w.base, "run/systemd/user/rakazo.service.d")));
+      assert.equal(readOr(path.join(w.shim, "restart.loaded")).trim(), "on-failure");
+    }));
+
+  test("if the Restart=no drop-in cannot be loaded, systemd's pending restart is caught and the unit stopped: exit 8", () =>
+    withWorld({}, async (w) => {
+      w.push(migration(DEFERRED, true));
+      w.knob("start-result", "failed");
+      w.knob("daemon-reload-fail");
+      const r = await w.update();
+      assert.equal(r.code, 8, r.all);
+      assert.equal(w.starts(), 1);
+      assert.ok(!w.calls().includes("AUTO-RESTART"));
+      assert.equal(w.unitState(), "inactive");
+      assert.ok(!w.db("applied").includes(DEFERRED));
+      assert.match(r.stdout, /systemd restarted the unit after the start/);
+      assert.match(
+        lastLine(r.stdout),
+        /^RAKAZO IS DOWN: the unit crashed after the start and systemd restarted it/,
+      );
+    }));
+
+  test("a restart systemd already ran (NRestarts grew, unit active again) is caught too: stopped, exit 8", () =>
+    withWorld({}, async (w) => {
+      w.push(migration("20261204000000_add"));
+      w.knob("start-fail-once");
+      w.knob("daemon-reload-fail");
+      w.knob("restart-after", 2);
+      const r = await w.update();
+      assert.equal(r.code, 8, r.all);
+      assert.equal(w.starts(), 2);
+      assert.equal(w.unitState(), "inactive");
+      assert.match(r.stdout, /systemd restarted the unit after the start/);
       assert.match(lastLine(r.stdout), /^RAKAZO IS DOWN:/);
     }));
 
@@ -1237,6 +1353,61 @@ describe("T1: failures after the stop", { concurrency: 4 }, () => {
     }));
 });
 
+describe("T1: Serve when the unit was down before the run", { concurrency: 4 }, () => {
+  test("after exit 10 (Serve off while down), the next update compares with what the unit sets: exit 0", () =>
+    withWorld({}, async (w) => {
+      w.commit(migration(DEFERRED, true));
+      w.git("push", "-q", "origin", "main");
+      w.setDb("seen", [DEFERRED]);
+      w.push(migration("20261205000000_add"));
+      w.knob("dump-fail");
+      assert.equal((await w.update()).code, 10);
+      assert.equal(
+        readOr(path.join(w.shim, "serve")).trim(),
+        "off",
+        "the plain stop turned Serve off",
+      );
+      w.unknob("dump-fail");
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.stdout, /serve: as the unit sets it \(the unit was down before the run\) ✓/);
+      assert.ok(!w.stateFile("down-since"));
+    }));
+
+  test("a rollback after exit 8 left the unit failed: exit 0, not a Serve mismatch", () =>
+    withWorld({}, async (w) => {
+      w.push(migration("20261204000000_add"));
+      w.knob("start-result", "failed");
+      assert.equal((await w.update()).code, 8);
+      w.unknob("start-result");
+      const back = await w.rollback();
+      assert.equal(back.code, 0, back.all);
+      assert.equal(w.head(), w.old);
+      assert.match(back.stdout, /serve: as the unit sets it/);
+    }));
+
+  test("the unit was down and the start points Serve elsewhere: still exit 7", () =>
+    withWorld({}, async (w) => {
+      w.push(migration("20261204000000_add"));
+      w.setUnit("inactive");
+      writeFileSync(path.join(w.shim, "serve"), "off\n");
+      w.knob("serve-changed");
+      const r = await w.update();
+      assert.equal(r.code, 7, r.all);
+      assert.match(r.stdout, /serve is not what the unit sets/);
+    }));
+
+  test("the unit was active: the reading before the stop is compared as it is (a hand-made extra entry must stay)", () =>
+    withWorld({}, async (w) => {
+      w.push(migration("20261204000000_add"));
+      // Serve off for 5173 although the unit runs: the start turns it on, which differs.
+      writeFileSync(path.join(w.shim, "serve"), "off\n");
+      const r = await w.update();
+      assert.equal(r.code, 7, r.all);
+      assert.match(r.stdout, /serve differs from before the stop/);
+    }));
+});
+
 describe("T1: smoke checks", { concurrency: 4 }, () => {
   test("a worker heartbeat older than the start fails the update", () =>
     withWorld({}, async (w) => {
@@ -1298,6 +1469,22 @@ describe("T1: smoke checks", { concurrency: 4 }, () => {
 });
 
 describe("T1: code-only rollback", { concurrency: 4 }, () => {
+  test("a crash at the rollback's start with Restart=on-failure: one start, exit 8, no restart by systemd", () =>
+    withWorld({}, async (w) => {
+      w.push(migration("20261204000000_add"));
+      assert.equal((await w.update()).code, 0);
+      w.knob("start-result", "failed");
+      const back = await w.rollback();
+      assert.equal(back.code, 8, back.all);
+      assert.equal(w.starts(), 2, "the update's start and the rollback's");
+      assert.ok(!w.calls().includes("AUTO-RESTART"));
+      assert.match(
+        lastLine(back.stdout),
+        /^RAKAZO IS DOWN: the unit failed on the rollback target/,
+      );
+      assert.ok(!existsSync(path.join(w.base, "run/systemd/user/rakazo.service.d")));
+    }));
+
   test("update → rollback → update → rollback with the remote unchanged", () =>
     withWorld({}, async (w) => {
       const fresh = w.push(migration(DEFERRED, true));
@@ -1638,6 +1825,14 @@ describe("T3: contract pins", () => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: source text to find, not a template
       'run(cli, ["serve", `--https=${webPort}`, "off"]);',
       'process.on("exit", () => tailnet.stop());',
+      // The moved-ports check (lib.sh ports_moved): the block step, and the "Open" line naming
+      // the web port dev.mjs chose.
+      "const PORT_STEP = 10;",
+      "for (let block = 0; block < 50; block += 1) {",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: source text to find, not a template
+      "origin: `https://${host}:${webPort}`,",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: source text to find, not a template
+      "if (tailnet) log(`Open ${tailnet.origin} from any device on your tailnet`);\nelse if (ports) log(`Open http://127.0.0.1:${ports.web}`);",
       'migrationNames("origin/main")',
       // Branch-database pruning drops only databases with its comment, so a kept
       // <db>_prerollback_<stamp> from rollback-vm.sh --restore-db is left alone.

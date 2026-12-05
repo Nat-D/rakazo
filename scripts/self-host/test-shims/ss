@@ -2,7 +2,12 @@
 # T1 shim: listeners on the stack's ports. pids 101-103 are in the unit's cgroup, 999 is not.
 source "$(dirname "$0")/_common"
 line() { echo "LISTEN 0 511 $1:$2 0.0.0.0:* users:((\"node\",pid=$3,fd=20))"; }
-if [[ $(unit_state) == active ]]; then
+if [[ $(unit_state) == active ]] && knob moved-ports; then
+  # dev.mjs found 5173 taken and moved all three ports one block up.
+  line 127.0.0.1 5183 101
+  line 127.0.0.1 3110 102
+  line 127.0.0.1 7101 103
+elif [[ $(unit_state) == active ]]; then
   line "$(knob_value web-addr 127.0.0.1)" 5173 101
   line 127.0.0.1 3100 102
   line 127.0.0.1 7091 103

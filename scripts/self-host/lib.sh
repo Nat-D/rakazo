@@ -7,6 +7,11 @@
 
 UNIT=rakazo.service
 PORTS=(5173 3100 7091)
+# dev.mjs's choosePorts(): when a default port is taken it moves all three by PORT_STEP, up to 49 times.
+PORT_STEP=10
+PORT_BLOCKS=50
+# Runtime drop-in (never the unit file) that turns the unit's Restart= off for the script's own start.
+RESTART_GUARD_NAME=zz-rakazo-update-no-restart.conf
 SELF_HOST_FILES=(update-vm.sh rollback-vm.sh lib.sh smoke-dev.mjs env-probe.mjs)
 MIGRATIONS_DIR=packages/db/prisma/migrations
 DEFERRED_MARKER="-- deferred"
@@ -314,7 +319,10 @@ wait_ports_free() {
   [[ -z $(listeners) ]] && return 0
   if [[ -n $(listeners | while read -r _ pid _; do [[ $pid != - ]] && pid_in_unit "$pid" && echo x; done) ]]; then
     say "ports still held by $UNIT's own processes; systemctl --user kill --signal=SIGKILL $UNIT"
-    systemctl --user kill --signal=SIGKILL "$UNIT" || true
+    # With KillMode=mixed this exits non-zero ("Failed to send signal SIGKILL to auxiliary
+    # processes: Invalid argument") although the unit's processes die (T5): the ports decide.
+    systemctl --user kill --signal=SIGKILL "$UNIT" >>"$RUN_LOG" 2>&1 ||
+      note "systemctl --user kill exited non-zero (expected with KillMode=mixed); checking the ports"
     waited=0
     while [[ -n $(listeners) ]] && ((waited < 10)); do sleep 1; waited=$((waited + 1)); done
   fi
@@ -322,6 +330,20 @@ wait_ports_free() {
   say "still listening after the stop:"
   listeners | while read -r port pid _; do say "  port $port pid $pid command $(comm_of "$pid")"; done
   return 1
+}
+
+# Immediately before a start: the stop's check (wait_ports_free) was minutes ago, and a process
+# that bound a port since then would make dev.mjs silently move all three ports (T5).
+ports_free_for_start() {
+  [[ -z $(listeners) ]] && return 0
+  say "a port was taken after the stop, before the start:"
+  listeners | while read -r port pid _; do say "  port $port pid $pid command $(comm_of "$pid")"; done
+  return 1
+}
+
+die_port_taken() {
+  DOWN_REASON="a port was taken after the stop: stop that process (above), then systemctl --user start $UNIT"
+  die 6 "a port was taken after the stop; not started"
 }
 
 stop_unit() {
@@ -567,17 +589,126 @@ journal_since_start() {
   else journal --since="@$((T0_MS / 1000))" -o cat 2>/dev/null; fi
 }
 
+# Returns 1 without starting when a port is held (ports_free_for_start printed the holder).
 start_unit() {
+  ports_free_for_start || return 1
+  guard_restart
   T0_CURSOR=$(journalctl --user -n1 --show-cursor -o cat 2>/dev/null | sed -n 's/^-- cursor: //p' | tail -n1)
   T0_MS=$(date +%s%3N)
   STARTS=$((STARTS + 1))
   note "start $STARTS: systemctl --user restart $UNIT"
   STARTED=1
   systemctl --user restart "$UNIT"
+  START_NRESTARTS=$(unit_prop NRestarts || true)
 }
 
 unit_state() { systemctl --user is-active "$UNIT" 2>/dev/null || true; }
 unit_down() { [[ $(unit_state) =~ ^(failed|inactive)$ ]]; }
+unit_prop() { systemctl --user show -p "$1" "$UNIT" 2>/dev/null | sed -n "s/^$1=//p" | sed -n 1p; }
+
+# Section 7.1 allows at most one start on NEW, and every start is a migration run. With the unit's
+# Restart=on-failure, a crash after the script's start is followed by systemd's own start
+# RestartSec later, and the unit loops in 'activating' without ever reaching failed (T5). The
+# script's start therefore runs with a runtime drop-in setting Restart=no, removed again in finish;
+# unit_restarted below is the second line of defence if the drop-in could not be loaded.
+restart_guard_file() { echo "${XDG_RUNTIME_DIR:?}/systemd/user/$UNIT.d/$RESTART_GUARD_NAME"; }
+guard_restart() {
+  ((RESTART_GUARD)) && return 0
+  local file
+  file=$(restart_guard_file)
+  RESTART_GUARD=1
+  if mkdir -p "$(dirname "$file")" &&
+    printf '%s\n' "# rakazo-update: no automatic restart after the script's start; removed when it exits" \
+      "[Service]" "Restart=no" >"$file" &&
+    systemctl --user daemon-reload >>"$RUN_LOG" 2>&1; then
+    note "restart guard: $file (Restart=no)"
+    return 0
+  fi
+  rm -f "$file"
+  RESTART_GUARD=2 # tried once; nothing to undo
+  say "⚠ could not load the Restart=no drop-in; a restart by systemd after the start stops the unit instead"
+  sum "⚠ restart guard not loaded; relying on the NRestarts/auto-restart check"
+}
+unguard_restart() {
+  ((RESTART_GUARD == 1)) || return 0
+  rm -f "$(restart_guard_file)"
+  rmdir "$(dirname "$(restart_guard_file)")" 2>/dev/null
+  systemctl --user daemon-reload >>"$RUN_LOG" 2>&1 ||
+    say "⚠ systemctl --user daemon-reload failed; run it by hand so $UNIT's own Restart= applies again"
+  RESTART_GUARD=0
+}
+
+# True when systemd restarted the unit after the script's start, or is about to (auto-restart).
+unit_restarted() {
+  local props sub count
+  props=$(systemctl --user show -p SubState -p NRestarts "$UNIT" 2>/dev/null || true)
+  sub=$(sed -n 's/^SubState=//p' <<<"$props")
+  count=$(sed -n 's/^NRestarts=//p' <<<"$props")
+  [[ $sub == auto-restart* ]] && return 0
+  [[ $count =~ ^[0-9]+$ && ${START_NRESTARTS:-} =~ ^[0-9]+$ ]] && ((count > START_NRESTARTS))
+}
+
+# "port pid" for every listener whose pid is in the unit, on any port.
+unit_listeners() {
+  ss -ltnpH 2>/dev/null | awk '{
+    n = split($4, parts, ":"); port = parts[n]; rest = $0
+    while (match(rest, /pid=[0-9]+/)) {
+      print port, substr(rest, RSTART + 4, RLENGTH - 4)
+      rest = substr(rest, RSTART + RLENGTH)
+    }
+  }' | sort -u | while read -r port pid; do pid_in_unit "$pid" && echo "$port $pid"; done
+}
+
+# True when dev.mjs moved off the default ports: its "Open <url>" line names another web port, or
+# the unit listens in another of choosePorts()'s blocks while a default port has no listener of
+# its own. Sets MOVED_TO.
+ports_moved() {
+  local web port base own missing=0 shifted=()
+  web=$(journal_since_start | sed -nE 's#.*\[dev\] Open https?://[^ ]*:([0-9]+).*#\1#p' | tail -n1)
+  if [[ -n $web && $web != "${PORTS[0]}" ]]; then
+    MOVED_TO="web port $web (dev.mjs's journal line)"
+    return 0
+  fi
+  own=$(unit_listeners | cut -d' ' -f1 | sort -un)
+  for base in "${PORTS[@]}"; do
+    grep -qxF -- "$base" <<<"$own" || missing=1
+    for port in $own; do
+      if ((port > base && (port - base) % PORT_STEP == 0 && port < base + PORT_BLOCKS * PORT_STEP)); then
+        shifted+=("$port")
+      fi
+    done
+  done
+  ((missing && ${#shifted[@]})) || return 1
+  MOVED_TO="port(s) $(join_by , "${shifted[@]}") (the unit's listeners)"
+}
+
+# The fast paths of the smoke test. Returns 0 while the start looks sane; otherwise stops the unit
+# at once and sets GUARD_CODE and GUARD_LABEL: 8 when systemd restarted it (a second migration
+# run), 6 when dev.mjs moved to other ports because a default one was taken. GUARD_REASON is the
+# RAKAZO IS DOWN text for the caller.
+start_went_wrong() {
+  if unit_restarted; then
+    systemctl --user stop "$UNIT" >>"$RUN_LOG" 2>&1 || true
+    GUARD_CODE=8
+    GUARD_LABEL="systemd restarted the unit after the start (Restart=); stopped it"
+    GUARD_REASON="the unit crashed after the start and systemd restarted it; it is stopped now so no further start runs migrations. See the journal lines above; roll back with scripts/self-host/rollback-vm.sh or ask Nat"
+    return 0
+  fi
+  if ports_moved; then
+    local holders
+    holders=$(foreign_listeners | awk '{printf "%s%s (pid %s %s)", (n++ ? ", " : ""), $1, $2, $3}')
+    systemctl --user stop "$UNIT" >>"$RUN_LOG" 2>&1 || true
+    GUARD_CODE=6
+    GUARD_LABEL="dev.mjs moved to $MOVED_TO; stopped the unit"
+    collect_held
+    GUARD_REASON="a port was taken after the stop (${holders:-holder not visible}), so dev.mjs moved to other ports; the unit is stopped. Stop that process, then systemctl --user start $UNIT"
+    if ((${#HELD_NOW[@]})); then
+      GUARD_REASON+=" (that start applies the held-back migration(s) $(join_by , "${HELD_NOW[@]}"), ending the code-only rollback window; ask Nat, or run scripts/self-host/rollback-vm.sh instead)"
+    fi
+    return 0
+  fi
+  return 1
+}
 
 # Serve, reduced to "<https port> <path> <loopback target>" lines without host names.
 serve_reading() {
@@ -592,6 +723,37 @@ serve_reading() {
     for (const [port, t] of Object.entries(s.TCP ?? {}))
       out.push(`${port} tcp ${t.TCPForward ?? (t.HTTPS ? "https" : "?")}`);
     console.log(out.sort().join("\n") || "empty");' "$json" 2>/dev/null || echo unreadable
+}
+
+# Before the stop. When the unit is active, the smoke test compares Serve with this reading as it
+# is. When it is not (down-since after exit 6/8/9/10, or stopped by hand), the reading is Serve
+# while down: with RAKAZO_DEV_TAILNET=1, dev.mjs turned its web port off at its last exit, and the
+# start turns it on again. Then the expectation is what the unit sets (section 6): the web port
+# proxied to http://127.0.0.1:<web port>, everything else as read.
+record_serve_before() {
+  SERVE_BEFORE=$(serve_reading)
+  if [[ $(unit_state) == active ]]; then
+    WAS_ACTIVE=1
+    SERVE_MODE=same
+  elif [[ $CFG_tailnet == on && ! $SERVE_BEFORE =~ ^(unavailable|unreadable)$ ]]; then
+    SERVE_MODE=unit-sets
+  else
+    SERVE_MODE=same
+  fi
+  note "serve before the stop ($SERVE_MODE): $SERVE_BEFORE"
+}
+
+# 0 when the reading after the start is what record_serve_before expects.
+serve_as_expected() {
+  local after=$1 web=${PORTS[0]}
+  [[ $SERVE_MODE == unit-sets ]] || { [[ $after == "$SERVE_BEFORE" ]]; return; }
+  # Every other HTTPS port and target as before the stop.
+  [[ $(grep -v "^$web " <<<"$SERVE_BEFORE" | grep -vx empty) == $(grep -v "^$web " <<<"$after" | grep -vx empty) ]] ||
+    return 1
+  # The web port: the loopback proxy dev.mjs's `tailscale serve --bg --https=<port>` sets, and no
+  # other handler (its TCP entry marks HTTPS).
+  grep -qx "$web / http://127.0.0.1:$web" <<<"$after" || return 1
+  ! grep "^$web " <<<"$after" | grep -vqx -e "$web / http://127.0.0.1:$web" -e "$web tcp https"
 }
 
 proc_start_ms() {
@@ -642,9 +804,16 @@ smoke() {
     sum "checks     ${checks[*]} $2 ✗"
     return "$1"
   }
-  down_or() { if unit_down; then fail 8 "$1 (unit $(unit_state))"; else fail 7 "$1"; fi; }
+  down_or() {
+    if start_went_wrong; then fail "$GUARD_CODE" "$GUARD_LABEL"
+    elif unit_down; then fail 8 "$1 (unit $(unit_state))"
+    else fail 7 "$1"; fi
+  }
+  # In every wait below: a restart by systemd or a move off the default ports ends the test at once.
+  wrong() { start_went_wrong || return 1; fail "$GUARD_CODE" "$GUARD_LABEL" || true; }
 
   while :; do
+    wrong && return "$GUARD_CODE"
     state=$(unit_state)
     [[ $state == active ]] && break
     [[ $state =~ ^(failed|inactive)$ ]] && { fail 8 "unit $state"; return; }
@@ -654,6 +823,7 @@ smoke() {
   checks+=("unit active ✓")
 
   until curl_ok http://127.0.0.1:3100/health; do
+    wrong && return "$GUARD_CODE"
     unit_down && { fail 8 "unit $(unit_state) before api /health"; return; }
     (($(remaining) > 0)) || { down_or "api /health"; return; }
     sleep "$POLL"
@@ -663,6 +833,7 @@ smoke() {
   checks+=("/ready ✓")
 
   until curl_ok http://127.0.0.1:7091/health; do
+    wrong && return "$GUARD_CODE"
     (($(remaining) > 0)) || { down_or "supervisor /health"; return; }
     sleep "$POLL"
   done
@@ -679,6 +850,7 @@ smoke() {
       [[ $where == no ]] && others=$((others + 1))
     done <<<"$workers"
     ((strong)) && break
+    wrong && return "$GUARD_CODE"
     (($(remaining) > 0)) || { down_or "worker process (cwd apps/worker in $UNIT)"; return; }
     sleep "$POLL"
   done
@@ -686,6 +858,7 @@ smoke() {
     checks+=("worker process ✓ heartbeat ⚠ not conclusive (another worker on this VM)")
   else
     until (($(heartbeat_ms) > T0_MS)); do
+      wrong && return "$GUARD_CODE"
       (($(remaining) > 0)) || { down_or "worker heartbeat"; return; }
       sleep "$POLL"
     done
@@ -721,6 +894,7 @@ smoke() {
   note "$smoke_out"
   if ((smoke_code != 0)); then
     head -n 20 <<<"$smoke_out" | cut200
+    wrong && return "$GUARD_CODE"
     unit_down && { fail 8 "module graph (unit $(unit_state))"; return; }
     SMOKE_RETRYABLE=1
     collect_held
@@ -742,15 +916,18 @@ smoke() {
   fi
   checks+=("journal: 0 resolve errors ✓")
 
-  local after
-  after=$(serve_reading)
-  if [[ $after != "$SERVE_BEFORE" ]]; then
-    note "serve before: $SERVE_BEFORE / after: $after"
-    down_or "serve differs from before the stop"
+  SERVE_AFTER=$(serve_reading)
+  if ! serve_as_expected "$SERVE_AFTER"; then
+    note "serve before ($SERVE_MODE): $SERVE_BEFORE / after: $SERVE_AFTER"
+    if [[ $SERVE_MODE == same ]]; then down_or "serve differs from before the stop"
+    else down_or "serve is not what the unit sets (${PORTS[0]} to http://127.0.0.1:${PORTS[0]}; the unit was down before the stop)"; fi
     return
   fi
-  checks+=("serve: same as before stop ✓")
+  if [[ $SERVE_MODE == same ]]; then checks+=("serve: same as before stop ✓")
+  else checks+=("serve: as the unit sets it (the unit was down before the run) ✓"); fi
 
+  wrong && return "$GUARD_CODE"
+  checks+=("no restart by systemd, default ports ✓")
   checks+=("tailnet reachability $(tailnet_reachable)")
   ((${#HELD_NOW[@]})) && sum "held now   $(join_by , "${HELD_NOW[@]}") (the journal of this start)"
   sum "checks     ${checks[*]}"
@@ -769,7 +946,7 @@ collect_held() {
 }
 
 tailnet_reachable() {
-  [[ $SERVE_BEFORE =~ ^(unavailable|unreadable|empty)$ ]] && { echo "- (no serve)"; return; }
+  [[ ${SERVE_AFTER:-$SERVE_BEFORE} =~ ^(unavailable|unreadable|empty)$ ]] && { echo "- (no serve)"; return; }
   local host
   host=$(tailscale status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log((JSON.parse(s).Self?.DNSName??"").replace(/\.$/,""))}catch{}})' 2>/dev/null)
   [[ -n $host ]] || { echo "⚠ (informational)"; return; }
@@ -812,17 +989,25 @@ finish() {
     elif ((${#TRAP_DUE[@]} && !DUMP_TAKEN)); then
       code=10
       DOWN_REASON="a start would apply held deferred migration(s) $(join_by , "${TRAP_DUE[@]}") with no dump from this run; fix the backup, then run scripts/self-host/update-vm.sh"
+    elif ! ports_free_for_start; then
+      code=6
+      DOWN_REASON="a port was taken after the stop: stop that process (above), then systemctl --user start $UNIT"
     else
       say "restarting $UNIT on $(g rev-parse --short=9 HEAD) (a migration run; see README)"
       if ((!DUMP_TAKEN)); then sum "⚠ restarted without a fresh backup; previous dump: $(newest_dump || echo none)"; fi
       start_unit >>"$RUN_LOG" 2>&1
       sleep 1
-      if unit_down; then
+      if unit_restarted; then
+        systemctl --user stop "$UNIT" >>"$RUN_LOG" 2>&1
+        code=8
+        DOWN_REASON="the unit crashed on the old code and systemd restarted it; it is stopped now. See the journal lines above, then ask Nat"
+      elif unit_down; then
         code=8
         DOWN_REASON="the unit failed to start on the old code; see the journal lines above, then ask Nat"
       fi
     fi
   fi
+  unguard_restart
   [[ -n ${FAIL_REASON:-} ]] || ((code == 0)) || FAIL_REASON="exit $code"
   if ((code == 0)); then say "$TITLE: OK"; else say "$TITLE: FAILED at ${STEP:-preflight}: $FAIL_REASON"; fi
   local line
@@ -854,10 +1039,10 @@ interrupted() {
 }
 
 init_run_state() {
-  STOPPED=0 STARTED=0 WAS_ACTIVE=0 DUMP_TAKEN=0 STARTS=0 HOLD_DOWN=0
+  STOPPED=0 STARTED=0 WAS_ACTIVE=0 DUMP_TAKEN=0 STARTS=0 HOLD_DOWN=0 RESTART_GUARD=0
   TRAP_DUE=()
   DB_SEEN=() DB_APPLIED=()
-  SERVE_BEFORE=""
+  SERVE_BEFORE="" SERVE_AFTER="" SERVE_MODE=same START_NRESTARTS="" GUARD_REASON=""
   STEP=preflight
   SCRIPT_DIR=$COPY_DIR
   # shellcheck disable=SC2154
@@ -874,6 +1059,8 @@ preflight_common() {
   acquire_lock
   print_markers
   systemd_ready
+  # A run killed before its exit left the drop-in behind: this run's finish removes it.
+  [[ -e $(restart_guard_file) ]] && RESTART_GUARD=1
   load_config
   check_unit_shape
   PG_ID=$(pg_container_id)

@@ -16,6 +16,8 @@ case $1 in
       sleep 30
     fi
     fails install-fail && exit 1
+    # A process outside the unit binds 5173 after the stop's port check.
+    if knob foreign-on-install; then touch "$K/foreign"; fi
     if knob install-touch; then
       touched=$(knob_value install-touch)
       echo "touched by install" >>"${touched:-README.md}"
