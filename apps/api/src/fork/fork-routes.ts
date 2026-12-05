@@ -3,6 +3,8 @@ import {
   afterGoalsWritten,
   goalsChanged,
   nudgeGoalByHand,
+  readSpaceGoalBoard,
+  readSpaceGoalSummary,
   requireOwnBot,
   requireOwnGoal,
   rescheduleOwnerGoalNudges,
@@ -12,14 +14,10 @@ import { ClientError } from "@rakazo/core";
 import { dailyCapUntil } from "@rakazo/core/fork";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { runAsSystem } from "@rakazo/db";
-import type { ReadHubStatuses } from "@rakazo/db/fork";
 import {
   nudgeSettingsOutput,
   readAccountNudgeRecords,
-  readGoalBoard,
   readGoalNudgeHistory,
-  readGoalSummary,
-  readHubTaskStatuses,
   readNudgeAccountSettings,
   readPausedNudgeBots,
   saveNudgeAccountSettings,
@@ -111,31 +109,21 @@ class GoalNotFoundError extends ClientError {
 export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env = process.env) {
   const { deps, authed } = ctx;
   const enabled = () => readForkEnv(env).focusBoard;
-  // Without the hub observer configured every hub task stays unknown, exactly as in PR 2, even
-  // if cache rows remain from before it was switched off.
-  const readHubStatuses = (): ReadHubStatuses | undefined =>
-    readForkEnv(env).hubObserver
-      ? (spaceId, taskIds) => readHubTaskStatuses(deps.prisma, spaceId, taskIds)
-      : undefined;
   return {
     goals: {
       list: authed.goals.list.handler(async ({ context, input }) => {
         if (!enabled()) throw new FocusBoardOffError();
-        const settings = await readNudgeAccountSettings(deps.prisma, context.actor.userId);
-        return readGoalBoard(deps.prisma, {
-          spaceId: context.actor.spaceId,
-          botId: input.botId,
-          stallMinutes: settings.stallMinutes,
-          readHubStatuses: readHubStatuses(),
-          viewerUserId: context.actor.userId,
-        });
+        // The same read the bots' focus_list tool runs; the bot names stay out of the output.
+        const { bots: _bots, ...board } = await readSpaceGoalBoard(
+          deps,
+          { spaceId: context.actor.spaceId, botId: input.botId, userId: context.actor.userId },
+          env,
+        );
+        return board;
       }),
       summary: authed.goals.summary.handler(async ({ context }) => {
         if (!enabled()) return { enabled: false, bots: [] };
-        const bots = await readGoalSummary(deps.prisma, {
-          spaceId: context.actor.spaceId,
-          readHubStatuses: readHubStatuses(),
-        });
+        const bots = await readSpaceGoalSummary(deps, { spaceId: context.actor.spaceId }, env);
         return { enabled: true, bots };
       }),
       setNudgePaused: authed.goals.setNudgePaused.handler(async ({ context, input }) => {

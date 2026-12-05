@@ -62,9 +62,14 @@ export type ComputedGoal = {
   goal: GoalStatusResult;
 };
 
+/** A bot the read covered: the Space's non-archived bots, or the one asked for. */
+export type GoalBoardBot = { id: string; name: string };
+
 export type ComputedGoals = {
   goals: ComputedGoal[];
   botIds: string[];
+  /** The same bots with their names, from the same query. */
+  bots: GoalBoardBot[];
   /** Each bot's owner. */
   ownerOf: ReadonlyMap<string, string>;
   activeRuns: { id: string; botId: string; status: string }[];
@@ -86,12 +91,21 @@ export async function readGoalStatuses(
   const stallMinutes = query.stallMinutes ?? DEFAULT_STALL_MINUTES;
   const bots = await prisma.bot.findMany({
     where: { spaceId, archivedAt: null, ...(query.botId ? { id: query.botId } : {}) },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, name: true },
   });
   const botIds = bots.map((bot) => bot.id);
+  const named = bots.map((bot) => ({ id: bot.id, name: bot.name }));
   const ownerOf = new Map(bots.map((bot) => [bot.id, bot.userId]));
   if (botIds.length === 0)
-    return { goals: [], botIds, ownerOf, activeRuns: [], goalRunIds: [], hubStatuses: new Map() };
+    return {
+      goals: [],
+      botIds,
+      bots: named,
+      ownerOf,
+      activeRuns: [],
+      goalRunIds: [],
+      hubStatuses: new Map(),
+    };
 
   const [items, activeRuns, routines] = await Promise.all([
     prisma.scratchpadItem.findMany({
@@ -241,8 +255,11 @@ export async function readGoalStatuses(
     );
     return { item: { id: item.id, botId: item.botId, title: item.title, status }, link, goal };
   });
-  return { goals, botIds, ownerOf, activeRuns, goalRunIds, hubStatuses };
+  return { goals, botIds, bots: named, ownerOf, activeRuns, goalRunIds, hubStatuses };
 }
+
+/** The board's rows, and the bots they cover (`goals.list` leaves the bots out of its output). */
+export type GoalBoard = GoalsListOutput & { bots: GoalBoardBot[] };
 
 /**
  * Every open or parked goal of the Space's bots, with its status and nudge state, plus a row for
@@ -251,12 +268,12 @@ export async function readGoalStatuses(
 export async function readGoalBoard(
   prisma: GoalDb & NudgeDb,
   query: GoalBoardQuery,
-): Promise<GoalsListOutput> {
+): Promise<GoalBoard> {
   const now = query.now ?? new Date();
   const stallMinutes = query.stallMinutes ?? DEFAULT_STALL_MINUTES;
   const computed = await readGoalStatuses(prisma, { ...query, now, stallMinutes });
-  const { botIds, ownerOf, activeRuns, hubStatuses } = computed;
-  if (botIds.length === 0) return { goals: [], botRows: [], stallMinutes };
+  const { botIds, bots, ownerOf, activeRuns, hubStatuses } = computed;
+  if (botIds.length === 0) return { goals: [], botRows: [], stallMinutes, bots };
   const busyBots = new Set(activeRuns.map((run) => run.botId));
   const [records, ownerMessages] = await Promise.all([
     readNudgeRecords(prisma, {
@@ -311,6 +328,7 @@ export async function readGoalBoard(
     goals,
     botRows: botGoalRows(activeRuns, new Set(computed.goalRunIds)),
     stallMinutes,
+    bots,
   };
 }
 

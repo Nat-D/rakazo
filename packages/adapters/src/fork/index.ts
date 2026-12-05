@@ -1,5 +1,7 @@
 export * from "./fork-housekeeping.js";
 export * from "./fork-tool-extensions.js";
+export * from "./goals/focus-list-tool.js";
+export * from "./goals/goal-board-read.js";
 export * from "./goals/goal-nudge.js";
 export * from "./goals/goal-owner.js";
 export * from "./goals/goal-signals.js";

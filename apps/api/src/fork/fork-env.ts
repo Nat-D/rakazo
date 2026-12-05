@@ -13,7 +13,6 @@ export function readForkEnv(source: Readonly<Record<string, string | undefined>>
   const hub = readHubObserverConfig(source);
   return {
     focusBoard: forkFocusBoardEnabled(source),
-    hubObserver: hub.enabled,
     hubPush: hub.enabled && hub.config.webhookSecret !== null,
   };
 }
