@@ -1,6 +1,12 @@
+import type { ThreadEvents } from "@rakazo/db";
+
 /**
  * Called after fork code changes a goal (a scratchpad item or its links) and the write committed.
- * Nothing reads goals yet: the Focus board (docs/plans/focus-board.md, PR 2) adds the `goals`
- * Space change kind and publishes it from here, so every writer already calls the one place.
+ * Publishes the content-free `goals` Space change, so the Focus board and badges read again.
  */
-export function goalsChanged(_spaceId: string): void {}
+export function goalsChanged(
+  events: Pick<ThreadEvents, "publishSpaceChange"> | undefined,
+  spaceId: string,
+): void {
+  void events?.publishSpaceChange?.(spaceId, "goals");
+}

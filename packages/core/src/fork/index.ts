@@ -1,2 +1,3 @@
 export * from "./fork-switch.js";
 export * from "./goals/goal-links.js";
+export * from "./goals/goal-status.js";

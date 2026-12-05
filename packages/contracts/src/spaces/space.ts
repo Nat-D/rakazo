@@ -152,6 +152,8 @@ export const SpaceChangeKind = z.enum([
   "preferences",
   "integrations",
   "vault",
+  // fork: focus board
+  "goals",
 ]);
 export type SpaceChangeKind = z.infer<typeof SpaceChangeKind>;
 

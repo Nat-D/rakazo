@@ -31,6 +31,8 @@ import {
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSidebarUpdate } from "../../../components/DesktopUpdates";
 import { IconTooltip } from "../../../components/IconTooltip";
+// fork: focus board
+import { ForkPhoneMenuSlot } from "../../../fork/fork-slots";
 import type { Organization } from "../../../lib/spaces/organizations";
 
 type Props = {
@@ -244,6 +246,8 @@ export function SidebarFooter({
                 <Trans>Board</Trans>
               </Button>
             ) : null}
+            {/* fork: focus board */}
+            <ForkPhoneMenuSlot onOpen={() => onOpenChange(false)} />
             {links.map((link) => (
               <Button
                 key={link.id}

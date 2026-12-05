@@ -12,11 +12,18 @@ import { goalsChanged } from "./goal-signals.js";
 const LINKS_NOT_SAVED =
   "The item was saved, but its links were not. Call scratchpad_update with them again.";
 
-type Scope = { prisma: PrismaClient; spaceId: string; botId: string; runId: string };
+type Scope = {
+  prisma: PrismaClient;
+  events: RunContext["deps"]["events"];
+  spaceId: string;
+  botId: string;
+  runId: string;
+};
 type ItemResult = { item: { id: string } & Record<string, unknown> };
 
 const scopeOf = (ctx: RunContext): Scope => ({
   prisma: ctx.deps.prisma,
+  events: ctx.deps.events,
   spaceId: ctx.run.spaceId,
   botId: ctx.bot.id,
   runId: ctx.run.id,
@@ -71,7 +78,7 @@ async function saveAfterWrite(scope: Scope, result: unknown, next: GoalLinks): P
       links: next,
       lastRunId: scope.runId,
     });
-    goalsChanged(scope.spaceId);
+    goalsChanged(scope.events, scope.spaceId);
     return { ...result, item: withLinks(result.item, saved) };
   } catch (error) {
     getLogger().warn("goal links not saved", { error, itemId: result.item.id });

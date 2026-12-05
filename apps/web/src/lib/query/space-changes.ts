@@ -2,6 +2,8 @@ import type { SpaceChangeKind } from "@rakazo/contracts";
 import { CAPABILITY_READ_PATHS } from "@rakazo/contracts";
 import { refreshQueriesAfterSignal } from "@rakazo/core";
 import type { QueryFilters } from "@tanstack/react-query";
+// fork: focus board
+import { FORK_GOAL_READS } from "../../fork/focus/goal-reads";
 import { queryClient } from "./query";
 import type { RpcClient } from "./rpc";
 
@@ -32,8 +34,13 @@ const READS: Record<ReadChangeKind, readonly Procedure[]> = {
     ["runs", "list"],
     ["routines", "history"],
     ["usage", "breakdown"],
+    // fork: focus board
+    ...FORK_GOAL_READS,
   ],
-  routines: [["routines", "list"]],
+  // fork: focus board
+  routines: [["routines", "list"], ...FORK_GOAL_READS],
+  // fork: focus board
+  goals: FORK_GOAL_READS,
   nativeCalendar: [],
   meetingCalendar: [["meetingCalendar", "upcoming"]],
   meetings: [

@@ -26,6 +26,8 @@ import { CallLayout } from "./components/call/CallLayout";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MarkdownLinkPrompt } from "./components/messages/markdown-link-prompt";
 import { PageLoading } from "./components/PageLoading";
+// fork: focus board
+import { useForkAppRailRoutes } from "./fork/fork-slots";
 import { authClient } from "./lib/auth/auth";
 import { hasSignedInBefore, rememberSignedIn } from "./lib/auth/returning-user";
 import {
@@ -173,6 +175,8 @@ function SessionApp() {
     () => getLabs().includes("board"),
     () => false,
   );
+  // fork: focus board
+  const forkRailRoutes = useForkAppRailRoutes();
   const session = authClient.useSession();
   const { pathname, search } = useLocation();
   const screen = analyticsScreen(pathname);
@@ -469,6 +473,8 @@ function SessionApp() {
                       <Route path="/app/board" element={<BoardPage />} />
                     </Route>
                   ) : null}
+                  {/* fork: focus board */}
+                  {forkRailRoutes}
                 </Route>
                 <Route element={<CallLayout />}>
                   <Route path="/onboarding/:step?" element={<OnboardingPage />} />
