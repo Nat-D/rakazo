@@ -48,6 +48,8 @@ export type NudgeGoalInput = {
   nudgeOff: "unknown_hub_ids" | null;
   nudgePaused: boolean;
   hubHold: "needs_you" | "will_start" | null;
+  /** When automatic nudges gave up on the goal; kept after the records it was counted from age out. */
+  gaveUpAt: Date | null;
 };
 
 export type NudgeAccountSettings = {
@@ -139,7 +141,10 @@ export function goalNudgeProgress(
   const since = own.filter((record) => !resetAt || record.createdAt > resetAt);
   const autos = since.filter((record) => isSent(record, "auto"));
   const autoInRow = autos.length;
-  const gaveUp = autoInRow >= GOAL_NUDGE_MAX_IN_ROW;
+  // A give-up holds until progress, a person's message or a manual nudge (which clears it), even
+  // once the nudges it was counted from are no longer read.
+  const gaveUpMarked = !!goal.gaveUpAt && (!resetAt || goal.gaveUpAt > resetAt);
+  const gaveUp = gaveUpMarked || autoInRow >= GOAL_NUDGE_MAX_IN_ROW;
   const hold: GoalNudgeHold | null = goal.nudgePaused
     ? "goal_paused"
     : goal.nudgeOff
@@ -154,7 +159,7 @@ export function goalNudgeProgress(
     autoInRow,
     lastSent,
     gaveUp,
-    gaveUpRecorded: since.some((record) => record.outcome === "gave_up"),
+    gaveUpRecorded: gaveUpMarked,
     hold,
   };
   // Parked goals are never nudged (D8); Needs you, Moving and the like are not stalls.

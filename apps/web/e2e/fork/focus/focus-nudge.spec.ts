@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
+import { GOAL_NUDGE_NOTICES } from "@rakazo/contracts/fork";
 import { captureScreenshot, rpc } from "../../helpers/helpers";
 import { serverFocusEnabled, setUpBots } from "./focus-fixtures";
 
 // Fork only: goal nudges (docs/plans/focus-board.md, PR 4).
 test.use({ viewport: { width: 1400, height: 900 } });
 
-const MANUAL_NOTICE = "Manual nudge: this bot was asked to continue a stalled goal.";
+// The text the server posts, from its one source, so neither check below can drift from it.
+const MANUAL_NOTICE = GOAL_NUDGE_NOTICES.manual;
 
 test("a manual nudge posts a marked system row, and auto-nudge starts off", async ({
   page,

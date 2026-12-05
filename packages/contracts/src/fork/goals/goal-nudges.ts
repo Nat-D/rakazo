@@ -16,6 +16,15 @@ export const NUDGE_PAUSED_FOREVER = "9999-12-31T00:00:00.000Z";
 export const GoalNudgeKindSchema = z.enum(["auto", "manual"]);
 export type GoalNudgeKind = z.infer<typeof GoalNudgeKindSchema>;
 
+/**
+ * The system row a nudge posts in the bot's chat, one source for the server and its tests. It
+ * names no goal; the Focus board's history does.
+ */
+export const GOAL_NUDGE_NOTICES: Readonly<Record<GoalNudgeKind, string>> = {
+  auto: "Auto-nudge: Rakazo asked this bot to continue a stalled goal.",
+  manual: "Manual nudge: this bot was asked to continue a goal.",
+};
+
 /** A nudge sent, or a state change the board shows: given up on a goal, or the daily cap hit. */
 export const GoalNudgeOutcomeSchema = z.enum(["sent", "gave_up", "skipped_limit"]);
 export type GoalNudgeOutcome = z.infer<typeof GoalNudgeOutcomeSchema>;

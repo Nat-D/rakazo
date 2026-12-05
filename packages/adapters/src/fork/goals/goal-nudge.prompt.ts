@@ -1,4 +1,5 @@
 import type { GoalNudgeKind } from "@rakazo/contracts/fork";
+import { GOAL_NUDGE_NOTICES } from "@rakazo/contracts/fork";
 
 /**
  * The fixed text of a goal nudge (docs/plans/focus-board.md, "4. Nudges"). Nothing here comes from
@@ -9,9 +10,7 @@ import type { GoalNudgeKind } from "@rakazo/contracts/fork";
 
 /** The system row shown in the bot's chat. It names no goal; the Focus board's history does. */
 export function goalNudgeNotice(kind: GoalNudgeKind): string {
-  return kind === "auto"
-    ? "Auto-nudge: Rakazo asked this bot to continue a stalled goal."
-    : "Manual nudge: this bot was asked to continue a goal.";
+  return GOAL_NUDGE_NOTICES[kind];
 }
 
 function stalledFor(minutes: number): string {

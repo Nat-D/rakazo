@@ -138,9 +138,11 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <NudgeButton goal={goal} copy={copy} />
-        {goal.nudge.last ? <NudgeHistory goal={goal} copy={copy} now={now} /> : null}
-        {goal.itemStatus === "open" ? (
+        {goal.canNudge ? <NudgeButton goal={goal} copy={copy} /> : null}
+        {goal.canNudge && goal.nudge.last ? (
+          <NudgeHistory goal={goal} copy={copy} now={now} />
+        ) : null}
+        {goal.canNudge && goal.itemStatus === "open" ? (
           <IconTooltip label={pauseLabel}>
             <Button
               variant="ghost"

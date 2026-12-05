@@ -126,7 +126,7 @@ export async function lastOwnerMessageAt(
 /** What the nudge policy needs of one computed goal. */
 export function nudgeGoalInput(
   item: { id: string; status: "open" | "parked" },
-  link: { nudgePaused: boolean } | undefined,
+  link: { nudgePaused: boolean; nudgeGaveUpAt: Date | null } | undefined,
   goal: GoalStatusResult,
 ): NudgeGoalInput {
   return {
@@ -140,6 +140,7 @@ export function nudgeGoalInput(
     nudgeOff: goal.nudgeOff,
     nudgePaused: link?.nudgePaused ?? false,
     hubHold: goal.hubHold,
+    gaveUpAt: link?.nudgeGaveUpAt ?? null,
   };
 }
 
@@ -237,20 +238,39 @@ export function nudgeSettingsOutput(
   };
 }
 
-/** Records the state changes the board shows (a give-up, the daily cap); never a skip per tick. */
+/**
+ * Records the state changes the board shows (a give-up, the daily cap); never a skip per tick. A
+ * give-up is also marked on the goal, so it outlives the nudge records it was counted from.
+ */
 export async function recordGoalNudgeStates(
-  db: Pick<PrismaClient, "forkGoalNudge">,
+  prisma: PrismaClient,
   scope: { spaceId: string; botId: string; userId: string },
   records: readonly GoalStateRecord[],
+  now: Date,
 ): Promise<void> {
   if (!records.length) return;
-  await db.forkGoalNudge.createMany({
-    data: records.map((record) => ({
-      ...scope,
-      itemId: record.itemId,
-      kind: "auto",
-      outcome: record.outcome,
-    })),
+  await prisma.$transaction(async (tx) => {
+    await tx.forkGoalNudge.createMany({
+      data: records.map((record) => ({
+        ...scope,
+        itemId: record.itemId,
+        kind: "auto",
+        outcome: record.outcome,
+        createdAt: now,
+      })),
+    });
+    for (const record of records)
+      if (record.outcome === "gave_up")
+        await tx.forkGoalLink.upsert({
+          where: { itemId: record.itemId },
+          create: {
+            itemId: record.itemId,
+            spaceId: scope.spaceId,
+            botId: scope.botId,
+            nudgeGaveUpAt: now,
+          },
+          update: { nudgeGaveUpAt: now },
+        });
   });
 }
 
@@ -376,16 +396,16 @@ function sendInTransaction(
       },
       select: { id: true },
     });
+    // A manual nudge ends a give-up: automatic nudges may follow it again.
+    const sentLink = {
+      lastRunId: run.id,
+      nudgeSeq: nudgeSeq + 1,
+      ...(input.kind === "manual" ? { nudgeGaveUpAt: null } : {}),
+    };
     await tx.forkGoalLink.upsert({
       where: { itemId: input.itemId },
-      create: {
-        itemId: input.itemId,
-        spaceId: input.spaceId,
-        botId: input.botId,
-        lastRunId: run.id,
-        nudgeSeq: nudgeSeq + 1,
-      },
-      update: { lastRunId: run.id, nudgeSeq: nudgeSeq + 1 },
+      create: { itemId: input.itemId, spaceId: input.spaceId, botId: input.botId, ...sentLink },
+      update: sentLink,
     });
     const nudge = await tx.forkGoalNudge.create({
       data: {

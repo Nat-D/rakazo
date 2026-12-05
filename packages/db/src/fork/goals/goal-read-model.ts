@@ -34,6 +34,8 @@ export type GoalBoardQuery = {
   now?: Date;
   stallMinutes?: number;
   readHubStatuses?: ReadHubStatuses;
+  /** The person reading the board: only a bot's owner may nudge its goals. */
+  viewerUserId?: string;
 };
 
 export type GoalDb = Pick<
@@ -49,6 +51,7 @@ type StoredLink = {
   officeTaskId: string | null;
   officeTaskUrl: string | null;
   nudgePaused: boolean;
+  nudgeGaveUpAt: Date | null;
   lastRunId: string | null;
 };
 
@@ -62,6 +65,8 @@ export type ComputedGoal = {
 export type ComputedGoals = {
   goals: ComputedGoal[];
   botIds: string[];
+  /** Each bot's owner. */
+  ownerOf: ReadonlyMap<string, string>;
   activeRuns: { id: string; botId: string; status: string }[];
   goalRunIds: string[];
   hubStatuses: ReadonlyMap<string, HubTaskStatus>;
@@ -81,11 +86,12 @@ export async function readGoalStatuses(
   const stallMinutes = query.stallMinutes ?? DEFAULT_STALL_MINUTES;
   const bots = await prisma.bot.findMany({
     where: { spaceId, archivedAt: null, ...(query.botId ? { id: query.botId } : {}) },
-    select: { id: true },
+    select: { id: true, userId: true },
   });
   const botIds = bots.map((bot) => bot.id);
+  const ownerOf = new Map(bots.map((bot) => [bot.id, bot.userId]));
   if (botIds.length === 0)
-    return { goals: [], botIds, activeRuns: [], goalRunIds: [], hubStatuses: new Map() };
+    return { goals: [], botIds, ownerOf, activeRuns: [], goalRunIds: [], hubStatuses: new Map() };
 
   const [items, activeRuns, routines] = await Promise.all([
     prisma.scratchpadItem.findMany({
@@ -109,6 +115,7 @@ export async function readGoalStatuses(
       officeTaskId: true,
       officeTaskUrl: true,
       nudgePaused: true,
+      nudgeGaveUpAt: true,
       lastRunId: true,
     },
   });
@@ -234,7 +241,7 @@ export async function readGoalStatuses(
     );
     return { item: { id: item.id, botId: item.botId, title: item.title, status }, link, goal };
   });
-  return { goals, botIds, activeRuns, goalRunIds, hubStatuses };
+  return { goals, botIds, ownerOf, activeRuns, goalRunIds, hubStatuses };
 }
 
 /**
@@ -248,7 +255,7 @@ export async function readGoalBoard(
   const now = query.now ?? new Date();
   const stallMinutes = query.stallMinutes ?? DEFAULT_STALL_MINUTES;
   const computed = await readGoalStatuses(prisma, { ...query, now, stallMinutes });
-  const { botIds, activeRuns, hubStatuses } = computed;
+  const { botIds, ownerOf, activeRuns, hubStatuses } = computed;
   if (botIds.length === 0) return { goals: [], botRows: [], stallMinutes };
   const busyBots = new Set(activeRuns.map((run) => run.botId));
   const [records, ownerMessages] = await Promise.all([
@@ -290,6 +297,7 @@ export async function readGoalBoard(
         stallMinutes,
         now,
       ),
+      canNudge: !!query.viewerUserId && ownerOf.get(item.botId) === query.viewerUserId,
       hubTasks: goal.hubTasks.map((task) => ({
         ...task,
         url: hubStatuses.get(task.id)?.url ?? null,

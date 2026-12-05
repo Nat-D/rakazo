@@ -179,7 +179,9 @@ export function FocusPage() {
                           </span>
                         </h2>
                       ) : null}
-                      <BotNudgeMenu botId={bot.id} copy={copy} />
+                      {group.goals.some((goal) => goal.canNudge) ? (
+                        <BotNudgeMenu botId={bot.id} copy={copy} />
+                      ) : null}
                     </div>
                   ) : null}
                   <GoalList group={group} now={now} copy={copy} />
@@ -249,9 +251,11 @@ export function BotGoalList({ botId }: { botId: string }) {
     .sort((a, b) => compareGoals({ ...a, status: a.shown }, { ...b, status: b.shown }));
   return (
     <div className="space-y-2">
-      <div className="flex justify-end px-4">
-        <BotNudgeMenu botId={botId} copy={copy} />
-      </div>
+      {goals.some((goal) => goal.canNudge) ? (
+        <div className="flex justify-end px-4">
+          <BotNudgeMenu botId={botId} copy={copy} />
+        </div>
+      ) : null}
       <GoalList group={{ botId, goals, botRow: board.data.botRows[0] }} now={now} copy={copy} />
     </div>
   );

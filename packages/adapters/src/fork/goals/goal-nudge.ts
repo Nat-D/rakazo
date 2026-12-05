@@ -168,6 +168,7 @@ export async function checkGoalNudges(
         deps.prisma,
         { spaceId: state.bot.spaceId, botId, userId: state.bot.userId },
         decision.records,
+        now,
       );
       goalsChanged(deps.events, state.bot.spaceId);
     }

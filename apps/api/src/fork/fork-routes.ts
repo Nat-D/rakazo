@@ -127,6 +127,7 @@ export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env
           botId: input.botId,
           stallMinutes: settings.stallMinutes,
           readHubStatuses: readHubStatuses(),
+          viewerUserId: context.actor.userId,
         });
       }),
       summary: authed.goals.summary.handler(async ({ context }) => {

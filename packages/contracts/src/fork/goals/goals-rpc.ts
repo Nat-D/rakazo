@@ -79,6 +79,8 @@ export const GoalRowSchema = z.object({
   nudgeOff: z.enum(["unknown_hub_ids"]).nullable(),
   nudgePaused: z.boolean(),
   nudge: GoalNudgeStateSchema,
+  /** The viewer owns the goal's bot, so may nudge it, read its nudge history or pause it. */
+  canNudge: z.boolean(),
   hubTasks: z.array(GoalHubTaskSchema),
   officeTaskId: z.string().nullable(),
   officeTaskUrl: z.string().nullable(),

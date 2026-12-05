@@ -32,6 +32,7 @@ const goal = (overrides: Partial<NudgeGoalInput> = {}): NudgeGoalInput => ({
   nudgeOff: null,
   nudgePaused: false,
   hubHold: null,
+  gaveUpAt: null,
   ...overrides,
 });
 
@@ -239,9 +240,33 @@ describe("decideAutoNudge limits", () => {
       records: [{ itemId: "item-1", outcome: "gave_up" }],
     });
     const recorded = [...three, { ...sent(ago(MIN)), outcome: "gave_up" as const }];
-    expect(decideAutoNudge(input({ goals: [stalled], records: recorded }), NOW).records).toEqual(
-      [],
-    );
+    const marked = goal({ progressAt: ago(21 * HOUR), gaveUpAt: ago(MIN) });
+    expect(decideAutoNudge(input({ goals: [marked], records: recorded }), NOW).records).toEqual([]);
+  });
+
+  it("stays given up once the nudges it counted are no longer read", () => {
+    // The three nudges and the give-up record aged past the lookback: only the goal's mark is left.
+    const marked = goal({ progressAt: ago(30 * 24 * HOUR), gaveUpAt: ago(20 * 24 * HOUR) });
+    expect(decideAutoNudge(input({ goals: [marked], records: [] }), NOW)).toEqual({
+      action: "wait",
+      hold: null,
+      checkAt: null,
+      records: [],
+    });
+    expect(
+      goalNudgeProgress(marked, [], { stallMinutes: 120, lastOwnerMessageAt: null }),
+    ).toMatchObject({ autoInRow: 0, gaveUp: true, hold: "gave_up", dueAt: null });
+  });
+
+  it("nudges a given-up goal again after progress or a person's message", () => {
+    const gaveUpAt = ago(20 * 24 * HOUR);
+    const progressed = goal({ progressAt: ago(5 * HOUR), gaveUpAt });
+    expect(decideAutoNudge(input({ goals: [progressed] }), NOW).action).toBe("nudge");
+    const spoken = input({
+      bot: bot({ lastOwnerMessageAt: ago(5 * HOUR) }),
+      goals: [goal({ progressAt: ago(30 * 24 * HOUR), gaveUpAt })],
+    });
+    expect(decideAutoNudge(spoken, NOW).action).toBe("nudge");
   });
 
   it("does not count a nudge run's own reply or note edit as progress", () => {

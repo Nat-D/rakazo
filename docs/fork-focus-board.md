@@ -25,12 +25,15 @@ Nudges need only `FORK_FOCUS_BOARD=on`; they add no variable. Each person turns 
 the Focus board header (it starts off), where they also pause it and set the stall threshold
 (30 minutes to 24 hours, 2 hours by default). A bot's own pause is in its group's menu on the board,
 and a goal's in its row. The Nudge button on a row works even while auto-nudge is off or paused.
+These controls show only to the bot's owner, since the nudge run is theirs.
 
 - A nudge is a system row in the bot's chat plus a run with the `goal_nudge` trigger. It is never a
   message from a person, it names the goal by item id only, and it grants no approval.
 - Limits: 3 automatic nudges per goal without progress (spaced at the threshold, twice it, then
   four times it), 1 per bot per 30 minutes, 20 per person per day. Two failed nudge runs in a row
-  stop a bot's automatic nudges for a day.
+  stop a bot's automatic nudges for a day. After the third, the goal shows "Gave up nudging" and gets
+  no automatic nudge until it makes progress, the owner writes in the chat, or someone nudges it by
+  hand, however long that takes.
 - Parked goals, goals whose hub task waits on a person or will start by itself, and bots with a run
   in progress or a question waiting are never nudged.
 - Nudge history is kept 90 days. Each sent nudge is also in the audit log as `goal.nudge`.

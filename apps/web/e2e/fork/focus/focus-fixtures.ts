@@ -63,6 +63,7 @@ function goal(
     nudgeOff: null,
     nudgePaused: false,
     nudge: { autoInRow: 0, last: null, hold: null, manual: null },
+    canNudge: true,
     hubTasks: [],
     officeTaskId: null,
     officeTaskUrl: null,

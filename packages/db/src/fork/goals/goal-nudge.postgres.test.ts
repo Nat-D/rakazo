@@ -1,5 +1,10 @@
 import { GOAL_NUDGE_MAX_IN_ROW } from "@rakazo/contracts/fork";
-import { decideAutoNudge, manualNudgeBlock, USER_DAILY_NUDGE_CAP } from "@rakazo/core/fork";
+import {
+  decideAutoNudge,
+  goalNudgeProgress,
+  manualNudgeBlock,
+  USER_DAILY_NUDGE_CAP,
+} from "@rakazo/core/fork";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "../../database/client.js";
 import { createDb } from "../../database/client.js";
@@ -233,6 +238,7 @@ describePostgres("fork goal nudges (PostgreSQL)", () => {
         prisma,
         { spaceId: ids.spaceId, botId: ids.botId, userId: ids.userId },
         decision.records,
+        now,
       );
       expect(decideAutoNudge((await state())!.input, now).records).toEqual([]);
       const history = await readGoalNudgeHistory(prisma, {
@@ -393,6 +399,86 @@ describePostgres("fork goal nudges (PostgreSQL)", () => {
         select: { clientNonce: true },
       });
       expect(new Set(runs.map((run) => run.clientNonce)).size).toBe(2);
+    });
+  });
+
+  it("stays given up after its nudge records age out, until a manual nudge or progress", async () => {
+    await system(async () => {
+      const scope = { spaceId: ids.spaceId, botId: ids.botId, userId: ids.userId };
+      for (const hours of [2.5, 2, 1.5])
+        await prisma.forkGoalNudge.create({
+          data: {
+            ...scope,
+            itemId: ids.itemId,
+            kind: "auto",
+            outcome: "sent",
+            createdAt: hoursAgo(hours),
+          },
+        });
+      const gaveUp = decideAutoNudge((await state())!.input, now);
+      expect(gaveUp.records).toEqual([{ itemId: ids.itemId, outcome: "gave_up" }]);
+      await recordGoalNudgeStates(prisma, scope, gaveUp.records, now);
+      // Every record ages past the lookback and the retention window, and is pruned.
+      await prisma.forkGoalNudge.updateMany({
+        where: { itemId: ids.itemId },
+        data: { createdAt: hoursAgo(91 * 24) },
+      });
+      expect(await pruneGoalNudges(prisma, now)).toBeGreaterThanOrEqual(4);
+      expect((await state())!.goals.get(ids.itemId)!.gaveUpAt).toEqual(now);
+      expect(decideAutoNudge((await state())!.input, now)).toMatchObject({
+        action: "wait",
+        records: [],
+      });
+      expect(await autoSend()).toBeNull();
+
+      // A manual nudge clears the give-up.
+      const manual = await sendGoalNudge(prisma, {
+        ...scope,
+        threadId,
+        itemId: ids.itemId,
+        kind: "manual",
+        actorUserId: ids.userId,
+        systemText: "Manual nudge: test notice.",
+        prompt: `[Rakazo goal nudge] Scratchpad item ${ids.itemId} is open.`,
+        recheck: async () => true,
+      });
+      expect(manual).not.toBeNull();
+      const link = await prisma.forkGoalLink.findUniqueOrThrow({ where: { itemId: ids.itemId } });
+      expect(link.nudgeGaveUpAt).toBeNull();
+      const fresh = (await state())!;
+      expect(
+        goalNudgeProgress(fresh.goals.get(ids.itemId)!, fresh.input.records, {
+          stallMinutes: fresh.settings.stallMinutes,
+          lastOwnerMessageAt: null,
+        }).gaveUp,
+      ).toBe(false);
+    });
+  });
+
+  it("lets progress after a give-up end it, even with no nudge records left", async () => {
+    await system(async () => {
+      const scope = { spaceId: ids.spaceId, botId: ids.botId, userId: ids.userId };
+      await recordGoalNudgeStates(
+        prisma,
+        scope,
+        [{ itemId: ids.itemId, outcome: "gave_up" }],
+        hoursAgo(2),
+      );
+      await prisma.forkGoalNudge.deleteMany({ where: { itemId: ids.itemId } });
+      const progress = () =>
+        state().then((fresh) =>
+          goalNudgeProgress(fresh!.goals.get(ids.itemId)!, [], {
+            stallMinutes: fresh!.settings.stallMinutes,
+            lastOwnerMessageAt: null,
+          }),
+        );
+      expect(await progress()).toMatchObject({ gaveUp: true, hold: "gave_up" });
+      // The item, last written 3 hours ago, is written again after the give-up.
+      await prisma.scratchpadItem.update({
+        where: { id: ids.itemId },
+        data: { notes: "Moved on.", updatedAt: hoursAgo(1) },
+      });
+      expect(await progress()).toMatchObject({ gaveUp: false, hold: null });
     });
   });
 

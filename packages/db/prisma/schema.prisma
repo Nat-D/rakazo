@@ -3569,6 +3569,9 @@ model ForkGoalLink {
   /// How many nudges were ever sent for the item. Never decreases, so nudge nonces built from it
   /// stay unique after old nudge records are pruned.
   nudgeSeq      Int      @default(0)
+  /// When Rakazo gave up nudging the goal automatically. Outlives the nudge records it was counted
+  /// from; progress or a person's message after it, or a manual nudge (which clears it), ends it.
+  nudgeGaveUpAt DateTime?
   /// The run that last added or updated the item through a tool.
   lastRunId     String?
   updatedAt     DateTime @updatedAt
