@@ -33,10 +33,41 @@ async function expectSheetOn(page: Page, botId: string) {
 async function longPress(page: Page, target: Locator) {
   const { x, y, width, height } = await box(target);
   const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+  // Whether the page cancelled the release: a cancelled touchend gets no click after it.
+  await page.evaluate(() => {
+    const state = window as unknown as { releaseCancelled?: boolean };
+    delete state.releaseCancelled;
+    document.addEventListener(
+      "touchend",
+      (event) => {
+        state.releaseCancelled = event.defaultPrevented;
+      },
+      { once: true },
+    );
+  });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
   await expect(page.getByRole("menu")).toBeVisible();
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  // T-3242: the release of a press and hold is not also a tap on the bot.
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { releaseCancelled?: boolean }).releaseCancelled),
+    )
+    .toBe(true);
+}
+
+/** The phone drawer open on the minimized rail, on the chief's chat. */
+async function openPhoneRail(page: Page, label: string) {
+  const bots = await setUpBots(page, label);
+  await mockGoals(page, bots);
+  await page.goto(`/app/${bots.chief}`);
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await page.getByTestId("minimize-bots-sidebar").click();
+  await expect(page.getByTestId("bots-sidebar")).toHaveCSS("width", "72px");
+  const research = tile(page, bots.research);
+  await settle(research);
+  return { bots, research };
 }
 
 test.describe("on a phone with the rail on", () => {
@@ -46,23 +77,32 @@ test.describe("on a phone with the rail on", () => {
   test("press and hold a bot, then Goals opens the Focus sheet on that bot", async ({
     page,
   }, testInfo) => {
-    const bots = await setUpBots(page, "menu-phone");
-    await mockGoals(page, bots);
-    await page.goto(`/app/${bots.chief}`);
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    await page.getByTestId("minimize-bots-sidebar").click();
-    await expect(page.getByTestId("bots-sidebar")).toHaveCSS("width", "72px");
-
-    const research = tile(page, bots.research);
-    await settle(research);
+    const { bots, research } = await openPhoneRail(page, "menu-phone");
     await longPress(page, research);
     await expect(goalsItem(page, bots.research)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
     await captureScreenshot(page, testInfo, "fork-focus-goals-menu-phone");
     await goalsItem(page, bots.research).tap();
 
     await expectSheetOn(page, bots.research);
     await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
     await captureScreenshot(page, testInfo, "fork-focus-goals-menu-phone-sheet");
+  });
+
+  // T-3242: releasing a press and hold is not also a tap on the bot.
+  test("releasing a press and hold leaves the menu open on the current chat", async ({ page }) => {
+    const { bots, research } = await openPhoneRail(page, "menu-phone-release");
+    await longPress(page, research);
+    await expect(page.getByRole("menu")).toBeVisible();
+    await expect(goalsItem(page, bots.research)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
+  });
+
+  test("a short tap on a bot still opens its chat", async ({ page }) => {
+    const { bots, research } = await openPhoneRail(page, "menu-phone-tap");
+    await research.tap();
+    await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
+    await expect(page.getByRole("menu")).toHaveCount(0);
   });
 });
 
