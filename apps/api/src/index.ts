@@ -1,3 +1,5 @@
+// fork: focus board
+import "./fork/fork-load-env-first.js";
 import type { Server } from "node:http";
 import { createIngressProvider, ingressPort, unwrapEnvFromKeyManager } from "@rakazo/adapters";
 import { deadlineSignal } from "@rakazo/core";

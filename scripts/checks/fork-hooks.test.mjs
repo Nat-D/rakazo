@@ -56,6 +56,15 @@ test("every fork hook in an upstream file is still in place", () => {
     assert.match(read(path), hook, `${path} lost its fork hook ${hook}`);
 });
 
+// ESM evaluates every import before the entry's own `loadRootEnv()` call, so the loader has to
+// be the first import or a switch set only in `.env` reads as unset where modules read it on load.
+test("the API and worker entries load .env before any other import", () => {
+  for (const path of ["apps/api/src/index.ts", "apps/worker/src/index.ts"]) {
+    const firstImport = read(path).match(/^import .*$/m)?.[0];
+    assert.equal(firstImport, 'import "./fork/fork-load-env-first.js";', path);
+  }
+});
+
 test("each fork package still exports its ./fork entry", () => {
   for (const name of ["core", "contracts", "db", "adapters"]) {
     const { exports } = JSON.parse(read(`packages/${name}/package.json`));
