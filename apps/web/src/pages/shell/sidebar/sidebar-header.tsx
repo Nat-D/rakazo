@@ -4,6 +4,8 @@ import { Button, Popover, PopoverContent, PopoverTrigger } from "@rakazo/ui-web"
 import { Bell, PanelLeft, PanelLeftClose, Plus, Search } from "lucide-react";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { WindowChrome } from "../../../components/WindowChrome";
+// fork: focus board
+import { ForkSidebarHeaderSlot } from "../../../fork/fork-slots";
 import { desktopBridge, windowChromeKind } from "../../../lib/platform/desktop";
 import { useAppRail } from "../app-rail";
 import { BotCreatePicker } from "../bots/bot-picker";
@@ -111,6 +113,8 @@ export function SidebarHeader({
             </Button>
           </IconTooltip>
         ) : null}
+        {/* fork: focus board */}
+        <ForkSidebarHeaderSlot mini={mini} />
         {mini ? null : (
           <IconTooltip label={t`Activity`} side={labelSide}>
             <Button

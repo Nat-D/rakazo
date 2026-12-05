@@ -84,12 +84,13 @@ function fakeDb() {
       ),
     },
   };
+  const events = { publishSpaceChange: vi.fn(async () => undefined) };
   const ctx = {
-    deps: { prisma },
+    deps: { prisma, events },
     run: { id: "run-1", spaceId: "s", userId: "u" },
     bot: { id: "b" },
   } as unknown as RunContext;
-  return { prisma, ctx, items, links };
+  return { prisma, events, ctx, items, links };
 }
 
 function handlers(env: Record<string, string> = ON) {
@@ -123,6 +124,11 @@ describe("scratchpad tools with goal links", () => {
       hubTaskIds: ["T-2871"],
       lastRunId: "run-1",
     });
+  });
+
+  it("signals a goals change once the links are saved", async () => {
+    const { db } = await run("scratchpad_add", { title: "Billing export", hubTaskIds: ["T-1"] });
+    expect(db.events.publishSpaceChange).toHaveBeenCalledWith("s", "goals");
   });
 
   it("refuses an invalid link without calling the upstream handler", async () => {

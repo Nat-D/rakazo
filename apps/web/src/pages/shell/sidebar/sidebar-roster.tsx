@@ -28,6 +28,8 @@ import {
   Users,
 } from "lucide-react";
 import { IconTooltip } from "../../../components/IconTooltip";
+// fork: focus board
+import { ForkRosterTileBadge } from "../../../fork/fork-slots";
 import {
   compactRosterStatusLabel,
   rosterHasUndismissedRunError,
@@ -611,6 +613,11 @@ export function SidebarRoster({
                         chatTrigger
                       )}
                     </ChatMenu>
+                    {/* fork: focus board */}
+                    <ForkRosterTileBadge
+                      botId={item.kind === "bot" ? item.chat.id : undefined}
+                      layout={{ centred: mini || tiles, avatarSize, paddingTop: tiles ? 8 : 4 }}
+                    />
                   </div>
                 );
               })}

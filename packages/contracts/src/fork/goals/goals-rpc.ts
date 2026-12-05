@@ -1,0 +1,117 @@
+import { oc } from "@orpc/contract";
+import * as z from "zod";
+import { Id, IsoDate } from "../../ids.js";
+
+/** A goal's status, worst first (docs/plans/focus-board.md, "2. Goal status read model"). */
+export const GOAL_STATUSES = ["needs_you", "stalled", "waiting", "moving"] as const;
+export const GoalStatusSchema = z.enum(GOAL_STATUSES);
+export type GoalStatus = z.infer<typeof GoalStatusSchema>;
+
+/** A parked goal that nothing else describes. It is never Stalled and never nudged. */
+export const GoalRowStatusSchema = z.enum([...GOAL_STATUSES, "parked"]);
+export type GoalRowStatus = z.infer<typeof GoalRowStatusSchema>;
+
+/** A hub task's state as the hub reports it; `unknown` until hub status is read (PR 3). */
+export const HubTaskStateSchema = z.enum([
+  "queued",
+  "running",
+  "needs_input",
+  "in_review",
+  "testing",
+  "pr_open",
+  "done",
+  "failed",
+  "cancelled",
+  "unknown",
+]);
+export type HubTaskState = z.infer<typeof HubTaskStateSchema>;
+
+/** Why a goal has its status. The client words it; times are ISO strings. */
+export const GoalReasonSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("hub_needs_you"), taskId: z.string() }),
+  z.object({ kind: z.literal("run_waiting") }),
+  z.object({ kind: z.literal("ask_pending") }),
+  z.object({ kind: z.literal("hub_running"), taskId: z.string() }),
+  z.object({ kind: z.literal("run_active") }),
+  z.object({ kind: z.literal("follow_up"), at: IsoDate }),
+  z.object({ kind: z.literal("hub_queued"), taskId: z.string(), at: IsoDate }),
+  z.object({ kind: z.literal("awaiting_bot") }),
+  z.object({ kind: z.literal("cloud_agent") }),
+  z.object({ kind: z.literal("retry"), at: IsoDate }),
+  z.object({ kind: z.literal("nothing_scheduled") }),
+  z.object({ kind: z.literal("parked") }),
+]);
+export type GoalReason = z.infer<typeof GoalReasonSchema>;
+
+export const GoalHubTaskSchema = z.object({
+  id: z.string(),
+  state: HubTaskStateSchema,
+  /** Read from the item's title or notes, not a structured link: only a guess. */
+  fromNotes: z.boolean(),
+  url: z.string().nullable(),
+});
+export type GoalHubTask = z.infer<typeof GoalHubTaskSchema>;
+
+export const GoalRowSchema = z.object({
+  itemId: Id,
+  botId: Id,
+  title: z.string(),
+  itemStatus: z.enum(["open", "parked"]),
+  status: GoalRowStatusSchema,
+  reason: GoalReasonSchema,
+  lastProgressAt: IsoDate,
+  /** The earliest thing that will wake the bot for this goal, when it has a time. */
+  wakesAt: IsoDate.nullable(),
+  /** When a Waiting goal turns Stalled if nothing fires; null when a wake has no time. */
+  lapsesAt: IsoDate.nullable(),
+  /** When a stalled goal becomes due for an automatic nudge. */
+  nudgeAt: IsoDate.nullable(),
+  /** Structured hub ids that the hub does not know switch automatic nudges off. */
+  nudgeOff: z.enum(["unknown_hub_ids"]).nullable(),
+  nudgePaused: z.boolean(),
+  hubTasks: z.array(GoalHubTaskSchema),
+  officeTaskId: z.string().nullable(),
+  officeTaskUrl: z.string().nullable(),
+});
+export type GoalRow = z.infer<typeof GoalRowSchema>;
+
+/** A bot's active run that touched no goal, shown on the bot instead of guessed onto one. */
+export const BotGoalRowSchema = z.object({
+  botId: Id,
+  status: z.enum(["needs_you", "moving"]),
+  reason: z.enum(["waiting_no_goal", "working_no_goal"]),
+});
+export type BotGoalRow = z.infer<typeof BotGoalRowSchema>;
+
+export const GoalsListOutputSchema = z.object({
+  goals: z.array(GoalRowSchema),
+  botRows: z.array(BotGoalRowSchema),
+  /** The stall threshold the times above were computed with. */
+  stallMinutes: z.number().int(),
+});
+export type GoalsListOutput = z.infer<typeof GoalsListOutputSchema>;
+
+/** One open goal or bot-level row, as the badge needs it. */
+export const GoalMarkSchema = z.object({
+  status: GoalStatusSchema,
+  lapsesAt: IsoDate.nullable(),
+});
+export type GoalMark = z.infer<typeof GoalMarkSchema>;
+
+export const GoalsSummaryOutputSchema = z.object({
+  /** The server's Focus board switch. Off means upstream behaviour: clients show nothing. */
+  enabled: z.boolean(),
+  bots: z.array(z.object({ botId: Id, marks: z.array(GoalMarkSchema) })),
+});
+export type GoalsSummaryOutput = z.infer<typeof GoalsSummaryOutputSchema>;
+
+/** The fork's RPCs, spread into the app contract. */
+export const forkRpc = {
+  goals: {
+    list: oc.input(z.object({ botId: Id.optional() })).output(GoalsListOutputSchema),
+    summary: oc.output(GoalsSummaryOutputSchema),
+    setNudgePaused: oc
+      .input(z.object({ itemId: Id, paused: z.boolean() }))
+      .output(z.object({ ok: z.literal(true) })),
+  },
+};
