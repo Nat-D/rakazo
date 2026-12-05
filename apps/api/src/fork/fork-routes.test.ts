@@ -199,4 +199,99 @@ describe("forkRoutes", () => {
       expect(hubRows).not.toHaveBeenCalled();
     });
   });
+
+  describe("bot ownership", () => {
+    // `actor` is "u"; another member of the same Space owns "theirs".
+    const owned = (owner: string) => {
+      const db = {
+        scratchpadItem: {
+          findFirst: vi.fn(async () => ({ botId: "b", bot: { userId: owner } })),
+        },
+        bot: {
+          findFirst: vi.fn(async () => ({ id: "b", userId: owner })),
+          // The nudge's own state read: a bot without a chat is never nudged.
+          findUnique: vi.fn(async () => null),
+        },
+        deploymentSettings: { findUnique: vi.fn(async () => null) },
+        forkGoalNudge: { findMany: vi.fn(async () => []) },
+        forkGoalBotSettings: { upsert: vi.fn(async () => ({})) },
+      };
+      const jobs = { enqueue: vi.fn(async () => undefined) };
+      const routes = forkRoutes(
+        { deps: { prisma: db, jobs }, authed } as unknown as Pick<RouterContext, "deps" | "authed">,
+        ON,
+      );
+      return { routes, db, jobs };
+    };
+    const forbidden = { kind: "FORBIDDEN", code: "goal_nudge_not_owner" };
+
+    it("refuses another member's bot a nudge, before reading its state", async () => {
+      const { routes, db, jobs } = owned("theirs");
+      await expect(
+        call(routes.goals.nudge, { itemId: "i" }, { context: { actor } }),
+      ).rejects.toMatchObject(forbidden);
+      expect(db.bot.findUnique).not.toHaveBeenCalled();
+      expect(jobs.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("lets the owner's nudge through to the bot's nudge state", async () => {
+      const { routes, db } = owned("u");
+      // Past the owner check, the bot's own state decides; here it has no chat.
+      await expect(
+        call(routes.goals.nudge, { itemId: "i" }, { context: { actor } }),
+      ).rejects.toMatchObject({ kind: "NOT_FOUND" });
+      expect(db.bot.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "b" } }),
+      );
+    });
+
+    it("refuses another member's goal its nudge history", async () => {
+      const { routes, db } = owned("theirs");
+      await expect(
+        call(routes.goals.nudgeHistory, { itemId: "i" }, { context: { actor } }),
+      ).rejects.toMatchObject(forbidden);
+      expect(db.forkGoalNudge.findMany).not.toHaveBeenCalled();
+    });
+
+    it("shows the owner their goal's nudge history", async () => {
+      const { routes } = owned("u");
+      await expect(
+        call(routes.goals.nudgeHistory, { itemId: "i" }, { context: { actor } }),
+      ).resolves.toEqual([]);
+    });
+
+    it("refuses to pause or resume another member's bot", async () => {
+      const { routes, db, jobs } = owned("theirs");
+      await expect(
+        call(
+          routes.goals.setBotAutoNudge,
+          { botId: "b", autoNudge: false },
+          { context: { actor } },
+        ),
+      ).rejects.toMatchObject(forbidden);
+      expect(db.forkGoalBotSettings.upsert).not.toHaveBeenCalled();
+      expect(jobs.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("pauses the owner's own bot", async () => {
+      const { routes, db } = owned("u");
+      await expect(
+        call(
+          routes.goals.setBotAutoNudge,
+          { botId: "b", autoNudge: false },
+          { context: { actor } },
+        ),
+      ).resolves.toEqual({ ok: true });
+      expect(db.forkGoalBotSettings.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: { autoNudge: false } }),
+      );
+    });
+
+    it("refuses to pause nudges on another member's goal", async () => {
+      const { routes } = owned("theirs");
+      await expect(
+        call(routes.goals.setNudgePaused, { itemId: "i", paused: true }, { context: { actor } }),
+      ).rejects.toMatchObject(forbidden);
+    });
+  });
 });

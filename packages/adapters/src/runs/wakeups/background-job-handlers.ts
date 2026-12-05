@@ -355,7 +355,7 @@ export function createBackgroundJobHandlers(deps: {
         await deps.events.publishSpaceChange?.(spaceId, "runs");
       }
     }),
-    "fork.goal-nudge-check": ({ botId }) => checkGoalNudges(deps, botId), // fork: focus board
+    "fork.goal-nudge-check": ({ botId, retry }) => checkGoalNudges(deps, botId, retry), // fork: focus board
     "computer.update": spaceWork(updatedComputer, async ({ updateId }) => {
       await performComputerUpdate(deps, updateId);
     }),

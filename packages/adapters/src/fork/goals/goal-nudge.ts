@@ -19,6 +19,7 @@ import {
 import { modelCreditBillingEnabled } from "../../runs/turn/run-model.js";
 import { wakeRun } from "../../runs/wakeups/wake-run.js";
 import { goalNudgeNotice, goalNudgePrompt } from "./goal-nudge.prompt.js";
+import { requireOwnGoal } from "./goal-owner.js";
 import { goalsChanged } from "./goal-signals.js";
 
 /**
@@ -41,10 +42,10 @@ export type GoalNudgeDeps = {
 export const GOAL_NUDGE_CHECK_JOB = "fork.goal-nudge-check";
 
 /** The one pending check of a bot, moved to its next nudge time whenever it is scheduled. */
-export function goalNudgeCheckJob(botId: string, at: Date): BackgroundJob {
+export function goalNudgeCheckJob(botId: string, at: Date, retry?: number): BackgroundJob {
   return {
     name: GOAL_NUDGE_CHECK_JOB,
-    payload: { botId },
+    payload: retry ? { botId, retry } : { botId },
     availableAt: at,
     replaceKey: `${GOAL_NUDGE_CHECK_JOB}:${botId}`,
   };
@@ -57,6 +58,15 @@ export async function scheduleGoalNudgeChecks(
   at: Date = new Date(),
 ): Promise<void> {
   for (const botId of new Set(botIds)) await jobs.enqueue(goalNudgeCheckJob(botId, at));
+}
+
+/** Quick re-checks after a nudge lost its race under the lock; the 5-minute sweep covers the rest. */
+export const GOAL_NUDGE_MAX_RECHECKS = 4;
+
+/** When to look again after the nudge lost its race (1, 2, 4, then 8 minutes), or null to stop. */
+export function goalNudgeRecheckAt(now: Date, retry: number): Date | null {
+  if (retry >= GOAL_NUDGE_MAX_RECHECKS) return null;
+  return new Date(now.getTime() + 60_000 * 2 ** retry);
 }
 
 const enabled = (deps: Pick<GoalNudgeDeps, "env">) =>
@@ -141,7 +151,11 @@ async function send(
  * every gate passes, and otherwise moves the check to the bot's next due time. A sent nudge
  * starts a run, whose end schedules the next check.
  */
-export async function checkGoalNudges(deps: GoalNudgeDeps, botId: string): Promise<void> {
+export async function checkGoalNudges(
+  deps: GoalNudgeDeps,
+  botId: string,
+  retry = 0,
+): Promise<void> {
   if (!enabled(deps)) return;
   await runAsSystem("fork goal nudge check", async () => {
     const now = deps.now?.() ?? new Date();
@@ -168,8 +182,10 @@ export async function checkGoalNudges(deps: GoalNudgeDeps, botId: string): Promi
         now,
       );
       if (sent) return;
-      // Something changed under the lock (a run started, a message arrived): look again soon.
-      await scheduleGoalNudgeChecks(deps.jobs, [botId], new Date(now.getTime() + 60_000));
+      // Something changed under the lock (a run started, a message arrived): look again soon,
+      // backing off, and leave it to a run's end or the sweep once that keeps happening.
+      const again = goalNudgeRecheckAt(now, retry);
+      if (again) await deps.jobs.enqueue(goalNudgeCheckJob(botId, again, retry + 1));
       return;
     }
     if (decision.checkAt) await scheduleGoalNudgeChecks(deps.jobs, [botId], decision.checkAt);
@@ -204,10 +220,12 @@ export async function nudgeGoalByHand(
 ): Promise<void> {
   if (!enabled(deps)) throw new ManualNudgeRefusedError("unavailable");
   const now = deps.now?.() ?? new Date();
-  const item = await deps.prisma.scratchpadItem.findFirst({
-    where: { id: input.itemId, spaceId: input.spaceId },
-    select: { botId: true },
-  });
+  // The run is the owner's (their userId, their credits), so only the owner may start one.
+  const item = await requireOwnGoal(
+    deps.prisma,
+    { spaceId: input.spaceId, userId: input.actorUserId },
+    input.itemId,
+  );
   if (!item) throw new ManualNudgeRefusedError("not_found");
   const state = await readState(deps, deps.prisma, item.botId, now);
   const blockOf = (fresh: BotNudgeState | null): ManualNudgeBlock | "not_found" | null => {

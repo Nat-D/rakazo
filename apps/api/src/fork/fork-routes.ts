@@ -3,6 +3,8 @@ import {
   afterGoalsWritten,
   goalsChanged,
   nudgeGoalByHand,
+  requireOwnBot,
+  requireOwnGoal,
   rescheduleOwnerGoalNudges,
   scheduleGoalNudgeChecks,
 } from "@rakazo/adapters/fork";
@@ -137,6 +139,8 @@ export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env
       }),
       setNudgePaused: authed.goals.setNudgePaused.handler(async ({ context, input }) => {
         if (!enabled()) throw new FocusBoardOffError();
+        if (!(await requireOwnGoal(deps.prisma, context.actor, input.itemId)))
+          throw new GoalNotFoundError();
         const saved = await setGoalNudgePaused(deps.prisma, {
           spaceId: context.actor.spaceId,
           itemId: input.itemId,
@@ -161,6 +165,8 @@ export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env
       }),
       nudgeHistory: authed.goals.nudgeHistory.handler(async ({ context, input }) => {
         if (!enabled()) throw new FocusBoardOffError();
+        if (!(await requireOwnGoal(deps.prisma, context.actor, input.itemId)))
+          throw new GoalNotFoundError();
         return readGoalNudgeHistory(deps.prisma, {
           spaceId: context.actor.spaceId,
           itemId: input.itemId,
@@ -191,6 +197,8 @@ export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env
       }),
       setBotAutoNudge: authed.goals.setBotAutoNudge.handler(async ({ context, input }) => {
         if (!enabled()) throw new FocusBoardOffError();
+        if (!(await requireOwnBot(deps.prisma, context.actor, input.botId)))
+          throw new GoalNotFoundError();
         const saved = await setBotAutoNudge(deps.prisma, {
           spaceId: context.actor.spaceId,
           botId: input.botId,

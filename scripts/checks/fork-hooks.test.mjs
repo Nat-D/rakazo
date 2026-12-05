@@ -90,7 +90,7 @@ const HOOKS = [
   ],
   [
     "packages/adapters/src/runs/wakeups/background-job-handlers.ts",
-    /"fork\.goal-nudge-check": \(\{ botId \}\) => checkGoalNudges\(deps, botId\), \/\/ fork: focus board/,
+    /"fork\.goal-nudge-check": \(\{ botId, retry \}\) => checkGoalNudges\(deps, botId, retry\), \/\/ fork: focus board/,
   ],
   [
     "packages/adapters/src/runs/lifecycle/run-complete.ts",
