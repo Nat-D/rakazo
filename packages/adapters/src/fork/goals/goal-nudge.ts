@@ -120,6 +120,7 @@ async function send(
       kind: nudge.kind,
       itemId: nudge.itemId,
       stalledMinutes: stalledSince ? (now.getTime() - stalledSince.getTime()) / 60_000 : 0,
+      stalled: goal?.status === "stalled",
     }),
     recheck: async (tx) => {
       const fresh = await readState(deps, tx, bot.id, now);

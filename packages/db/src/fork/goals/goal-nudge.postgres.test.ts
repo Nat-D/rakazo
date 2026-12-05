@@ -273,6 +273,70 @@ describePostgres("fork goal nudges (PostgreSQL)", () => {
     });
   });
 
+  it("lets only one of two bots take the owner's last nudge of the day", async () => {
+    const otherThreadId = `${ids.otherBotId}-thread`;
+    await system(async () => {
+      // Nineteen nudges of the day on a parked goal: one slot left under the cap.
+      const filler = await prisma.scratchpadItem.create({
+        data: {
+          spaceId: ids.otherSpaceId,
+          botId: ids.otherBotId,
+          userId: ids.userId,
+          title: "Filler",
+          status: "parked",
+        },
+      });
+      await prisma.forkGoalNudge.createMany({
+        data: Array.from({ length: USER_DAILY_NUDGE_CAP - 1 }, (_, index) => ({
+          spaceId: ids.otherSpaceId,
+          botId: ids.otherBotId,
+          itemId: filler.id,
+          userId: ids.userId,
+          kind: "auto",
+          outcome: "sent",
+          createdAt: hoursAgo(20 - index * 0.5),
+        })),
+      });
+      const otherGoal = await prisma.scratchpadItem.create({
+        data: {
+          spaceId: ids.otherSpaceId,
+          botId: ids.otherBotId,
+          userId: ids.userId,
+          title: "Other goal",
+          status: "open",
+          updatedAt: hoursAgo(3),
+        },
+      });
+      const otherSend = () =>
+        autoSend({
+          spaceId: ids.otherSpaceId,
+          botId: ids.otherBotId,
+          threadId: otherThreadId,
+          itemId: otherGoal.id,
+          recheck: async (tx) => {
+            const fresh = await readBotNudgeState(tx, {
+              botId: ids.otherBotId,
+              now,
+              enabled: true,
+            });
+            const decision = fresh && decideAutoNudge(fresh.input, now);
+            return decision?.action === "nudge" && decision.itemId === otherGoal.id;
+          },
+        });
+      try {
+        const results = await Promise.all([autoSend(), otherSend()]);
+        expect(results.filter(Boolean)).toHaveLength(1);
+      } finally {
+        await prisma.run.deleteMany({ where: { botId: ids.otherBotId } });
+        await prisma.task.deleteMany({ where: { botId: ids.otherBotId } });
+        await prisma.message.deleteMany({ where: { threadId: otherThreadId } });
+        await prisma.scratchpadItem.deleteMany({
+          where: { id: { in: [filler.id, otherGoal.id] } },
+        });
+      }
+    });
+  });
+
   it("leaves a bot whose own auto-nudge is paused", async () => {
     await system(async () => {
       expect(

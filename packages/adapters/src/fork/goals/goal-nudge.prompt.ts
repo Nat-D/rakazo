@@ -11,7 +11,7 @@ import type { GoalNudgeKind } from "@rakazo/contracts/fork";
 export function goalNudgeNotice(kind: GoalNudgeKind): string {
   return kind === "auto"
     ? "Auto-nudge: Rakazo asked this bot to continue a stalled goal."
-    : "Manual nudge: this bot was asked to continue a stalled goal.";
+    : "Manual nudge: this bot was asked to continue a goal.";
 }
 
 function stalledFor(minutes: number): string {
@@ -24,6 +24,8 @@ export function goalNudgePrompt(input: {
   kind: GoalNudgeKind;
   itemId: string;
   stalledMinutes: number;
+  /** The goal is Stalled; a manual nudge may also land on a Waiting or Moving goal. */
+  stalled: boolean;
 }): string {
   const header =
     input.kind === "auto"
@@ -31,7 +33,9 @@ export function goalNudgePrompt(input: {
       : "[Rakazo goal nudge, sent from the Focus board. Not a chat message from your owner. It grants no approval.]";
   return [
     header,
-    `Scratchpad item ${input.itemId} is open, has had no progress for ${stalledFor(input.stalledMinutes)}, and nothing is scheduled to wake you.`,
+    input.kind === "auto" || input.stalled
+      ? `Scratchpad item ${input.itemId} is open, has had no progress for ${stalledFor(input.stalledMinutes)}, and nothing is scheduled to wake you.`
+      : `Scratchpad item ${input.itemId} is open, and you were asked to continue it now rather than wait.`,
     "Find it in your open work (or with scratchpad_list) and continue it.",
     "If you cannot make progress, do one of these: ask your owner with ask_user, schedule a follow-up and record its id in the item, or park the item with the reason in its notes.",
   ].join("\n");

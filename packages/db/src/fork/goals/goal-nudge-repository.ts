@@ -293,8 +293,8 @@ export type SentGoalNudge = {
 
 /**
  * Sends one nudge, never as a person: a system row and a `goal_nudge` run with no user message,
- * in one transaction that locks the thread first (the order message creation uses) and checks
- * again after the lock. The nonces make a second send of the same nudge a no-op, and the run
+ * in one transaction that locks the thread first (the order message creation uses), then the
+ * owner's nudge cap, and checks again after the locks. The nonces make a second send of the same nudge a no-op, and the run
  * becomes the goal's, so the board shows it Moving at once. Null when nothing was sent.
  */
 export async function sendGoalNudge(
@@ -316,6 +316,11 @@ function sendInTransaction(
 ): Promise<SentGoalNudge | null> {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM threads WHERE id = ${input.threadId} FOR UPDATE`;
+    // The daily cap counts the owner's nudges across all their bots, which the thread lock alone
+    // does not serialize: checks of two bots must not both see the last free slot. Always taken
+    // after the thread lock, so the order is the same in every send.
+    await tx.$queryRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(${`fork-goal-nudge-cap:${input.userId}`}, 0))::text AS "lock"`;
     if (!(await input.recheck(tx))) return null;
     // The goal's own send counter, not a count of nudge records: records are pruned, the counter
     // never goes down, so a nonce is never reused. Two sends that read the same value are the
