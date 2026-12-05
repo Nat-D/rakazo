@@ -455,7 +455,7 @@ Sizes count changed lines, including the import. Every hook carries a `// fork: 
 | `packages/db/prisma/schema.prisma` | `fork_hub_task_statuses` in the fork block | ~15 (appended) | as PR 1 |
 | `packages/adapters/src/runs/wakeups/job-reconciler.ts:126,166-182` | optional `forkHousekeeping` dep, one list entry | 2 | the housekeeping list is closed |
 | `packages/adapters/src/runs/assembly/run-runtime.ts:455-480` | pass `forkHousekeeping: createForkHousekeeping(...)` | 2 | the reconciler is composed here only |
-| `apps/api/src/app.ts` (route mounting, ~786-930) | `app.route("/", forkHubEventRoutes(...))` on the internal app | 2 | the internal listener serves this app |
+| `apps/api/src/webhooks/webhook.ts` (`mountWebhookHttpRoutes`) | `forkMountHubEvents(app, deps)` beside the Lead webhooks | 2 | the app's own listener serves this app. `app.ts` was the first choice, but it sits at the 1,000-line `max-file-lines` limit |
 
 The hub variables are parsed by `fork-env.ts`, not added to `apps/api/src/env.ts`.
 
@@ -577,9 +577,9 @@ onto goals.
 
 | Status | When |
 | ------ | ---- |
-| **Needs you** | only an explicit wait. One of:<br>- a counted hub task has `needsHuman` (hub state `needs_input`, or a `needsHumanReason`);<br>- the goal's run is `waiting_input` or `waiting_takeover`;<br>- the goal's run posted an `ask` block (an `ask_user` question or an approval card) that is still `pending` and not expired or dismissed |
+| **Needs you** | only an explicit wait. One of:<br>- a counted hub task has `needsHuman` (the hub's own Needs-you list shows it), unless its `needsHumanReason` is `stalled`. Hub state `needs_input` alone is not Needs you: with `waitingOn: agent` the owner bot answers first;<br>- the goal's run is `waiting_input` or `waiting_takeover`;<br>- the goal's run posted an `ask` block (an `ask_user` question or an approval card) that is still `pending` and not expired or dismissed |
 | **Moving** | a counted hub task has a running session; or the goal's run is queued, leased or running |
-| **Waiting** | something will wake the bot. One of:<br>- an active routine whose id is in the item's notes (the existing convention), with `nextRunAt` in the future;<br>- a counted hub task that is queued and will start by itself (`willStartAt`);<br>- the goal's run delegated to another bot and the outcome is not back yet (`bot_message`, `botOutcomeReturnedAt` null);<br>- a running cloud agent with a follow-up, started by the goal's run;<br>- the goal's run is queued with a future `wakeAt`.<br>`wakesAt` is the earliest of these |
+| **Waiting** | something will wake the bot. One of:<br>- an active routine whose id is in the item's notes (the existing convention), with `nextRunAt` in the future;<br>- a structured-linked hub task the hub will start by itself (`willStart`), timed by `waitUntil` only when the hub knows it (D6: ids from notes never count here);<br>- the goal's run delegated to another bot and the outcome is not back yet (`bot_message`, `botOutcomeReturnedAt` null);<br>- a running cloud agent with a follow-up, started by the goal's run;<br>- the goal's run is queued with a future `wakeAt`.<br>`wakesAt` is the earliest of these |
 | **Stalled** | the item is `open` and none of the above holds. This includes a goal whose last run simply ended with a reply |
 
 **A plain closing reply is progress, not a wait (D7).** When the goal's last run ended with bot text
@@ -647,51 +647,84 @@ The status is then computed in memory.
 ## 3. Hub status ingest
 
 Rakazo keeps a per-space cache of the hub tasks that open or parked goals link to. Push is the main
-path, with polling as the fallback.
+path, with polling as the fallback. This section follows the hub's observer contract as built
+(see [Ask for the Hub Lead](#ask-for-the-hub-lead), which records it).
 
 **The cache.** A new table `fork_hub_task_statuses`, with `(spaceId, taskId)` unique. Columns:
 
-- `state`, `needsHuman`, `needsHumanReason`, `willStartAt`;
-- `runningSessions`, `lastProgressAt`, `hubUpdatedAt`, `url`;
-- `fetchedAt`.
+- `state`, `needsHuman`, `needsHumanReason`, `waitingOn`, `mergeDue`;
+- `willStart`, `waitReason`, `waitUntil`;
+- `runningSessions` (the task's own running sessions), `gateOk`, `gateRunning` (running review or test
+  tasks of its gate), `gate` (per-PR flags, tier and the hub's `why` codes, and the gate's task ids and
+  states);
+- `lastProgressAt`, `hubUpdatedAt`, `changeSeq`, `url`, `fetchedAt`.
 
-It holds ids and states only. There is no task text, prompt or log.
+It holds ids, states and flags only. There is no task text, prompt or log. The H3 cursor is stored
+verbatim in a one-row install table, `fork_hub_observer_state`. A write never replaces a row with a
+lower `changeSeq`, because pushes and pages can arrive out of order.
+
+**How the hub's fields map to a goal's status.**
+
+- `needsHuman` (not `needs_input`) drives Needs you. `needsHumanReason: stalled` counts as Stalled,
+  with the reason "T-xxxx stalled on the hub".
+- A running session of the task itself, state `running`, or a running review or test task of its gate
+  is Moving. Review and test runs are separate hub tasks, read through `gate`, not `sessions`.
+- `willStart` on a structured-linked task is Waiting. `waitUntil` gives the time when the hub knows it;
+  without it the wait has no time and does not lapse by itself.
+- `mergeDue` is shown on the chip ("ready to merge"). It is not a wait.
+- `needs_input` with `waitingOn: agent` is shown on the chip ("bot to answer"). It is not Needs you,
+  and nothing will wake the bot for it, so it can go Stalled.
 
 **Push.** The hub POSTs a content-free `task.changed` event to a new route,
 `POST /api/v1/integrations/hub/events` (`apps/api/src/fork/hub-events-route.ts`).
 
-- **Which listener.** The route is mounted on the internal API listener only (3100, reached over the
-  tailnet at the same address the hub already uses for Lead webhooks). It is never on the public 3101
-  `inboundOnly` listener (`apps/api/src/index.ts:42`), and it needs no Funnel.
+- **Which listener.** The route is served by the internal API listener only (3100, reached over the
+  tailnet). It is not an inbound delivery route, so the public 3101 `inboundOnly` listener
+  (`apps/api/src/index.ts:42`) answers it with a 404. It needs no Funnel.
+- **When it exists.** Only with `FORK_FOCUS_BOARD=on` and all three hub variables set. Otherwise it is
+  not mounted at all.
 - **Checks.** The route:
-  - verifies the standard-webhooks signature with its own secret;
-  - deduplicates on `webhook-id`;
-  - caps the body at 16 KiB.
-- **What it does.** It re-reads the changed ids from the hub (signal, then read), updates the cache, and
-  publishes `goals` for the spaces that link those ids. **It never starts a run.**
+  - caps the body at 16 KiB;
+  - verifies the Standard Webhooks signature with `HUB_OBSERVER_WEBHOOK_SECRET`, using the verifier
+    Rakazo already uses for Lead webhooks, which also refuses a timestamp more than 5 minutes off;
+  - deduplicates on `webhook-id` (stable across the hub's retries);
+  - answers 202 at once.
+- **What it does.** A push for a task no cached goal row holds, or whose `changeSeq` is not newer than
+  the cached one, is ignored. Otherwise the task is read again through H2 (pushes that arrive together
+  are read in one batch, on the push's credit), the cache is updated, and `goals` is published for the
+  Spaces that changed. **It never starts a run.**
 
 **Poll fallback.** The fork housekeeping entry runs `reconcileHubTaskStatuses`.
 
-- It runs every 45 s, inside Nat's 30-60 s range. It self-gates on the 30 s tick, the same way the
-  strategic sweep gates itself hourly.
-- It asks for ids linked from open or parked items whose cached state is not final, and ids not
-  fetched in the last 10 minutes. Requests are batches of up to 100, and at most 10 batches per pass.
-- With push working, it finds few changes. Without push it is the only path, and the plan works the
-  same, only up to 45 s slower.
+- It runs at most every 45 s. It self-gates on the 30 s tick, the same way the strategic sweep gates
+  itself hourly, and skips while the hub's `Retry-After` runs.
+- It does nothing while no open or parked goal links a task that can still change.
+- It reads the H3 feed from the stored cursor (`start` the first time), up to 10 pages per pass. Only
+  the first page costs a call from the hub's bucket. A 410 `cursor_reset` clears the cursor, so the next
+  pass reads from `start`.
+- Tasks that goals newly link to, and that have no cache row yet, are read by id, in batches of up to
+  100 and at most 10 batches per pass, within the bucket.
+- It drops cache rows no goal links any more.
 
 **The credential.** It is stored in the VM's `.env` only, never in the repo. Three variables are read by
-`apps/api/src/fork/fork-env.ts`, in the API and the worker:
+`apps/api/src/fork/fork-env.ts` (through `readHubObserverConfig` in `@rakazo/core/fork`), in the API
+and the worker:
 
-- `HUB_OBSERVER_URL`
-- `HUB_OBSERVER_TOKEN`
-- `HUB_OBSERVER_WEBHOOK_SECRET`
+- `HUB_OBSERVER_URL` (the hub's origin only);
+- `HUB_OBSERVER_TOKEN` (an observer token, `hubobs_` prefix; any other token is refused);
+- `HUB_OBSERVER_WEBHOOK_SECRET` (push only).
 
-All are optional. When unset, part 3 is off: hub chips say "unknown". The token is never logged, and
-never sent to a bot or a client. Nat puts the values into `.env` on the VM; a hub session never does
-(D10).
+All are optional. When the URL or token is unset, part 3 is off: hub chips say "unknown" and the board
+behaves as in part 2. Without the secret, the push route is not mounted and the poll alone keeps the
+cache. The token is never logged, never put in an error, and never sent to a bot or a client. Nat
+puts the values into `.env` on the VM; a hub session never does (D10).
 
-**After a status change.** Rakazo updates the cache, publishes `goals`, and reschedules the nudge check
-of the affected bots (part 4).
+**The client** (`packages/adapters/src/fork/goals/hub-observer-client.ts`) calls only the configured
+origin, follows no redirect, times out after 10 s and reads at most 2 MiB. It keeps a local copy of the
+hub's bucket (5 calls, one more per 45 s), and a 429 blocks every call until its `Retry-After` passes.
+
+**After a status change.** Rakazo updates the cache, publishes `goals`, and calls
+`afterHubStatusChanged`, a marked no-op where part 4 reschedules the nudge checks of the affected bots.
 
 ## 4. Nudges
 
@@ -916,66 +949,65 @@ Rakazo start, stop, approve or message hub sessions.
   `<hub-config-dir>/observer-tokens/rakazo`. It is at least 32 random bytes.
 - **What it cannot do.** It is refused on every write path and on `/api/worker/*`.
 
-**H2. A batch read.** `GET /api/observer/tasks?ids=T-2872,T-2880` (at most 100 ids). It returns:
+**The hub's contract as built** (the hub's `docs/plans/observer-api.md`, merged). It differs from the
+H2-H5 asks in revision 2, which it replaces. Rakazo is written against this:
 
-```json
-{
-  "tasks": [
-    {
-      "id": "T-2872",
-      "project": "rakazo",
-      "agent": "<agent or lane name>",
-      "state": "queued | running | needs_input | in_review | testing | pr_open | done | failed | cancelled | unknown",
-      "needsHuman": true,
-      "needsHumanReason": "question | approval | blocked | pr_review",
-      "willStartAt": "2026-12-05T14:00:00Z",
-      "sessions": [{ "id": "s-…", "mode": "work | review | test", "state": "running | waiting | ended", "startedAt": "…", "endedAt": null }],
-      "lastProgressAt": "2026-12-05T11:02:00Z",
-      "updatedAt": "2026-12-05T11:02:00Z",
-      "url": "https://<hub>/tasks/T-2872"
-    }
-  ]
-}
-```
+- **Auth and endpoint.** Base URL `HUB_OBSERVER_URL` (the hub's listener over the tailnet, an origin
+  like `https://<hub-host>:8443`). Header `Authorization: Bearer <HUB_OBSERVER_TOKEN>`, token prefix
+  `hubobs_`. Only `GET /api/observer/tasks` exists; other methods answer 405.
 
-- **Unknown ids.** An unknown or out-of-scope id comes back as `{ "id": …, "state": "unknown" }`, not as
-  an error, so one bad id does not fail the batch.
-- **No content.** There is no prompt, log, result or title text. This keeps private-line redaction out
-  of scope, and Rakazo stores none of it.
-- **`willStartAt`** is set only when the task will start by itself (queued behind a lane, scheduled,
-  waiting on a dependency that finishes by itself).
-- **`lastProgressAt`** is the last real step: a turn end, a commit, a PR or a state change. A heartbeat
-  does not count.
+**H2. A batch read.** `GET /api/observer/tasks?ids=T-1,T-2`, 1 to 100 ids matching `^T-\d+$`. More
+than 100, none, or a malformed id is a 400 for the whole call. The answer is `{ tasks }` in request
+order. An unknown or out-of-scope id comes back as `{ id, state: "unknown" }`. Task fields:
 
-**H3. A change feed.** `GET /api/observer/tasks?changed_since=<cursor>&limit=200` returns
-`{ tasks, cursor }` for tasks changed after the cursor. It lets the poll be cheap.
+- `id`, `project`, `agent` (creator agent id or null), `owner`, `kind` (`work`, `review` or `test`),
+  `plan`;
+- `state`: `unknown`, `cancelled`, `pr_open`, `done`, `needs_input`, `queued`, `in_review`, `testing`,
+  `running` or `failed`;
+- `needsHuman`: true exactly when the hub's Needs-you list shows the task's session;
+  `needsHumanReason`: `question`, `approval`, `blocked`, `stalled` or null; `waitingOn`: `nat`, `agent`
+  or null;
+- `mergeDue`: `pr_open` and the hub's gate passed;
+- `willStart`, `waitReason` (`dispatch`, `deps`, `slot`, `gpu`, `rate_limit` or null), `waitUntil`
+  (only when the hub really knows a time; never estimated);
+- `sessions[]` (`id`, `mode`, `state` of `running`, `waiting` or `ended`, `hubStatus`, `startedAt`,
+  `endedAt`), `prs[]` (`repo`, `number`, `state`, `checks`, `url`);
+- `gate` (work tasks only, else null): `ok`, `prs[]` with per-part flags, `tier`, `waived` and `why`
+  codes, and `tasks[]` (`id`, `kind`, `state`) for the review and test tasks;
+- `verdict`, `reviewOf`, `testOf`, `lastProgressAt`, `updatedAt`, `changeSeq` (the observer's change
+  counter), `url` (session page or `/backlog`).
 
-**H4. Push.**
+There is no title, prompt, log or question text, and Rakazo stores none.
 
-- **The event.** The hub POSTs `{ "type": "task.changed", "id": "T-2872", "seq": 123, "updatedAt": "…" }`
-  to a configured Rakazo URL, `<rakazo>/api/v1/integrations/hub/events`, on every state,
-  `needsHuman` or `lastProgressAt` change of a task in scope.
-- **Signing.** Signed in standard-webhooks mode with its own secret, separate from every Lead's webhook
-  secret, at least 32 bytes.
-- **Delivery.** At least once, with retries and backoff. Rakazo deduplicates on `webhook-id`.
-- **Address.** Delivered over the tailnet only.
+**H3. A change feed.** `GET /api/observer/tasks?changed_since=<cursor|start>&limit=1..200` (never
+combined with `ids`) returns `{ tasks, cursor, more }`, ordered by `changeSeq`. The cursor is opaque:
+Rakazo stores it and sends it back verbatim. Deleted tasks and scope exits arrive as
+`{ id, state: "unknown", changeSeq }`. A 410 `{ error: "cursor_reset" }` means resync from `start`.
+Follow-up pages with the cursor just returned (while `more` is true) are free.
 
-**H5. Limits.** Rakazo calls H2 or H3 at most once per 45 s, plus once per push, with at most 100 ids
-per call. A `429` with `Retry-After` is respected.
+**H4. Push.** The hub POSTs exactly
+`{ "type": "task.changed", "id": "T-1234", "changeSeq": 4711, "updatedAt": "…" }` with
+`webhook-id` (`msg_obs_<task>_<changeSeq>`, stable across retries), `webhook-timestamp`,
+`webhook-signature` (Standard Webhooks, the secret's bytes as the key, the same format Rakazo verifies
+for Lead webhooks), `content-type` and `x-hub-observer`. A push may carry no visible change, and order
+is not guaranteed.
 
-**Questions for the Hub Lead:**
+**H5. Limits.** A token bucket of 5, refilled one per 45 s, shared by `ids` and `changed_since`. A 429
+carries `Retry-After`. Each push Rakazo accepts with a 2xx grants a short-lived credit.
 
-- (a) Is a `T-xxxx` task one-to-many with sessions, as assumed?
-- (b) How is "queued, will start by itself" represented today?
-- (c) Do the existing per-agent webhooks already carry task state events? If so, H4 can reuse their
-  format.
-- (d) What is the full tool list of the agent MCP? Does `list_sessions` take filters?
+**Questions for the Hub Lead** (answered by the contract above: (a) yes, one task has many sessions;
+(b) `willStart` with `waitReason` and an optional `waitUntil`; (c) H4 uses the Lead webhooks' signing
+format; (d) not needed by part 3):
+
+- (e) Does a merge-ready PR (`mergeDue`) that needs Nat always also set `needsHuman`? Part 3 counts only
+  `needsHuman` as Needs you, so a `mergeDue` task that does not can go Stalled.
 
 **What Rakazo does with it:**
 
 - the token and the webhook secret go into the VM `.env`;
-- part 3 reads H2 and H3 and accepts H4;
-- the poll runs only while goals link to non-final tasks.
+- part 3 reads H3 (with a stored cursor) and H2 (for newly linked tasks and after a push), and
+  accepts H4;
+- the poll runs only while goals link to tasks that can still change (not `done` or `cancelled`).
 
 ## Schema and migration (question 3)
 
@@ -1060,8 +1092,8 @@ timestamp, so the prefix goes in the name part). Timestamps follow the latest mi
     - `reconcileHubTaskStatuses` in `fork-housekeeping.ts`, and the reconciler hook.
 14. `apps/api/src/fork/hub-events-route.ts`, mounted on the internal app only.
 15. Env: `HUB_OBSERVER_URL`, `HUB_OBSERVER_TOKEN` and `HUB_OBSERVER_WEBHOOK_SECRET` in `fork-env.ts`,
-    all optional. Document them, names only, in a fork section of
-    `docs/plans/self-host-vm-update.md`'s env list (or a fork doc, if that file is upstream's).
+    all optional. Documented, names only, in the fork doc `docs/fork-focus-board.md`
+    (`self-host-vm-update.md` has no env list to extend).
 
 **PR 4. Nudges.**
 
@@ -1129,8 +1161,13 @@ touches and why, copied from the tables above.
   link-only update, invalid values refused with the upstream handler never called, `lastRunId` set,
   results passed through unchanged when the switch is off, and the definitions identical to upstream's
   when off.
-- **Hub client:** response parsing, unknown ids, oversized body, timeout. Events route: signature,
-  duplicate `webhook-id`, 16 KiB cap, and no run is created.
+- **Hub client:** the bearer header, request order and unknown ids, lenient parsing, 400, 401, 410,
+  429 with `Retry-After`, the local bucket, timeout, oversized body, the cursor round trip, and no
+  token in any error. **Sync:** the feed from `start`, cursor stored verbatim, a lower `changeSeq`
+  ignored, scope exits marked unknown, a 410 resync, pruning, the 45 s gate, and pushes read on their
+  credit in one batch. **Events route:** signature, stale timestamp, duplicate `webhook-id`, 16 KiB cap,
+  not mounted while unset, and a 404 from the inbound-only listener. No run is created (the route has
+  no way to start one). **Config:** off while unset, refusals named by variable only.
 - **`fork-hooks.test.mjs`:** each listed hook is present.
 
 **Postgres tests (test lane), in `packages/db/src/fork/goals/`:**

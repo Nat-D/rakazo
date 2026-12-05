@@ -1,9 +1,19 @@
-import { forkFocusBoardEnabled } from "@rakazo/core/fork";
+import { forkFocusBoardEnabled, readHubObserverConfig } from "@rakazo/core/fork";
 
 /**
- * The fork's settings, kept out of the upstream env schema. `FORK_FOCUS_BOARD=on` turns on the
- * Focus board (docs/plans/focus-board.md); unset means upstream behaviour. Not a secret.
+ * The fork's settings, kept out of the upstream env schema (docs/plans/focus-board.md):
+ *
+ * - `FORK_FOCUS_BOARD=on` turns on the Focus board; unset means upstream behaviour. Not a secret.
+ * - `HUB_OBSERVER_URL`, `HUB_OBSERVER_TOKEN` and `HUB_OBSERVER_WEBHOOK_SECRET` turn on hub status
+ *   ingest (part 3). All optional: without the URL and token, hub chips say "unknown"; without the
+ *   secret, the push route is not mounted and only the poll runs. The token and the secret are
+ *   secrets: they live in the server's `.env` only and are never logged.
  */
 export function readForkEnv(source: Readonly<Record<string, string | undefined>> = process.env) {
-  return { focusBoard: forkFocusBoardEnabled(source) };
+  const hub = readHubObserverConfig(source);
+  return {
+    focusBoard: forkFocusBoardEnabled(source),
+    hubObserver: hub.enabled,
+    hubPush: hub.enabled && hub.config.webhookSecret !== null,
+  };
 }

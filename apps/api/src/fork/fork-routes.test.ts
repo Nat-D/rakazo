@@ -73,4 +73,72 @@ describe("forkRoutes", () => {
       expect.objectContaining({ where: expect.objectContaining({ spaceId: "s" }) }),
     );
   });
+
+  describe("hub status", () => {
+    const HUB = {
+      ...ON,
+      HUB_OBSERVER_URL: "https://hub.example.test",
+      HUB_OBSERVER_TOKEN: "hubobs_fake-token-for-tests-only-000",
+    };
+    const board = () => {
+      const hubRows = vi.fn(async () => [
+        {
+          spaceId: "s",
+          taskId: "T-1",
+          state: "running",
+          runningSessions: 1,
+          url: "https://hub.example.test/s/1",
+        },
+      ]);
+      const none = { findMany: vi.fn(async () => []) };
+      const db = {
+        bot: { findMany: vi.fn(async () => [{ id: "b" }]) },
+        scratchpadItem: {
+          findMany: vi.fn(async () => [
+            {
+              id: "i",
+              botId: "b",
+              title: "Goal",
+              notes: "",
+              status: "open",
+              updatedAt: new Date(),
+            },
+          ]),
+        },
+        forkGoalLink: {
+          findMany: vi.fn(async () => [
+            { itemId: "i", hubTaskIds: ["T-1"], nudgePaused: false, lastRunId: null },
+          ]),
+        },
+        run: none,
+        routine: none,
+        forkHubTaskStatus: { findMany: hubRows },
+      };
+      const routes = forkRoutes(
+        { deps: { prisma: db }, authed } as unknown as Pick<RouterContext, "deps" | "authed">,
+        HUB,
+      );
+      return { routes, hubRows, db };
+    };
+
+    it("reads cached hub status into the board when the hub observer is configured", async () => {
+      const { routes } = board();
+      const { goals } = await call(routes.goals.list, {}, { context: { actor } });
+      expect(goals[0]).toMatchObject({
+        status: "moving",
+        hubTasks: [{ id: "T-1", state: "running", url: "https://hub.example.test/s/1" }],
+      });
+    });
+
+    it("leaves every hub task unknown, as before, when the hub observer is not configured", async () => {
+      const { db, hubRows } = board();
+      const routes = forkRoutes(
+        { deps: { prisma: db }, authed } as unknown as Pick<RouterContext, "deps" | "authed">,
+        ON,
+      );
+      const { goals } = await call(routes.goals.list, {}, { context: { actor } });
+      expect(goals[0]?.hubTasks).toMatchObject([{ id: "T-1", state: "unknown" }]);
+      expect(hubRows).not.toHaveBeenCalled();
+    });
+  });
 });

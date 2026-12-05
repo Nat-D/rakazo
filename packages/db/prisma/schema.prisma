@@ -3573,4 +3573,41 @@ model ForkGoalLink {
   @@index([spaceId, botId])
   @@map("fork_goal_links")
 }
+/// The hub's status of one task a goal in this Space links to (part 3). Ids, states and flags only.
+model ForkHubTaskStatus {
+  spaceId          String
+  taskId           String
+  state            String
+  needsHuman       Boolean   @default(false)
+  needsHumanReason String?
+  waitingOn        String?
+  mergeDue         Boolean   @default(false)
+  willStart        Boolean   @default(false)
+  waitReason       String?
+  waitUntil        DateTime?
+  runningSessions  Int       @default(0)
+  gateOk           Boolean?
+  /// Running review or test tasks of the gate.
+  gateRunning      Int       @default(0)
+  /// Per-PR gate flags, tier and the hub's reason codes, and the gate's task ids and states.
+  gate             Json?
+  lastProgressAt   DateTime?
+  hubUpdatedAt     DateTime?
+  changeSeq        Int?
+  url              String?
+  fetchedAt        DateTime
+
+  @@id([spaceId, taskId])
+  @@index([taskId])
+  @@map("fork_hub_task_statuses")
+}
+
+/// The install's place in the hub's change feed. One row; the cursor is the hub's, kept verbatim.
+model ForkHubObserverState {
+  id        String   @id
+  cursor    String?
+  updatedAt DateTime @updatedAt
+
+  @@map("fork_hub_observer_state")
+}
 // ---- end fork: focus board ----

@@ -34,11 +34,14 @@ export const GoalReasonSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("hub_running"), taskId: z.string() }),
   z.object({ kind: z.literal("run_active") }),
   z.object({ kind: z.literal("follow_up"), at: IsoDate }),
-  z.object({ kind: z.literal("hub_queued"), taskId: z.string(), at: IsoDate }),
+  /** `at` only when the hub knows when the task starts; it never estimates one. */
+  z.object({ kind: z.literal("hub_queued"), taskId: z.string(), at: IsoDate.nullable() }),
   z.object({ kind: z.literal("awaiting_bot") }),
   z.object({ kind: z.literal("cloud_agent") }),
   z.object({ kind: z.literal("retry"), at: IsoDate }),
   z.object({ kind: z.literal("nothing_scheduled") }),
+  /** The hub itself lists the linked task as stalled. */
+  z.object({ kind: z.literal("hub_stalled"), taskId: z.string() }),
   z.object({ kind: z.literal("parked") }),
 ]);
 export type GoalReason = z.infer<typeof GoalReasonSchema>;
@@ -49,6 +52,9 @@ export const GoalHubTaskSchema = z.object({
   /** Read from the item's title or notes, not a structured link: only a guess. */
   fromNotes: z.boolean(),
   url: z.string().nullable(),
+  /** What the hub adds to the state: its PR is ready to merge, the owner bot must answer, or
+   * the hub lists the task as stalled. */
+  flag: z.enum(["merge_due", "waiting_on_agent", "stalled"]).nullable().optional(),
 });
 export type GoalHubTask = z.infer<typeof GoalHubTaskSchema>;
 

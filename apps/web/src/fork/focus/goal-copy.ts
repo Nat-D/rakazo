@@ -2,6 +2,7 @@ import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type {
   BotGoalRow,
+  GoalHubTask,
   GoalReason,
   GoalRowStatus,
   GoalStatus,
@@ -32,11 +33,19 @@ export function useGoalCopy() {
     cancelled: t`cancelled`,
     unknown: t`unknown`,
   };
+  const hubFlag: Record<NonNullable<GoalHubTask["flag"]>, string> = {
+    merge_due: t`ready to merge`,
+    waiting_on_agent: t`bot to answer`,
+    stalled: t`stalled`,
+  };
   return {
     status,
     hubState,
+    hubFlag,
     reason(reason: GoalReason, shown: GoalRowStatus): string {
       // A wait that lapsed without anything firing: nothing is left to wake the bot.
+      if (shown === "stalled" && reason.kind === "hub_stalled")
+        return t`${reason.taskId} stalled on the hub`;
       if (shown === "stalled") return t`Nothing scheduled`;
       switch (reason.kind) {
         case "hub_needs_you":
@@ -52,7 +61,9 @@ export function useGoalCopy() {
         case "follow_up":
           return t`Follow-up at ${time(reason.at)}`;
         case "hub_queued":
-          return t`${reason.taskId} starts at ${time(reason.at)}`;
+          return reason.at
+            ? t`${reason.taskId} starts at ${time(reason.at)}`
+            : t`${reason.taskId} queued`;
         case "awaiting_bot":
           return t`Waiting on another bot`;
         case "cloud_agent":
@@ -61,6 +72,8 @@ export function useGoalCopy() {
           return t`Retry at ${time(reason.at)}`;
         case "nothing_scheduled":
           return t`Nothing scheduled`;
+        case "hub_stalled":
+          return t`${reason.taskId} stalled on the hub`;
         case "parked":
           return t`Parked`;
       }

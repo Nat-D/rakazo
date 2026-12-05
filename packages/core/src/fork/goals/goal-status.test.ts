@@ -7,6 +7,7 @@ import {
   goalStatus,
   goalStatusAt,
   summarizeGoalMarks,
+  UNKNOWN_HUB_TASK,
 } from "./goal-status.js";
 
 const NOW = new Date("2026-12-05T12:00:00Z");
@@ -38,12 +39,8 @@ function run(overrides: Partial<GoalRun> = {}): GoalRun {
 
 function hub(overrides: Partial<HubTaskStatus> = {}): HubTaskStatus {
   return {
+    ...UNKNOWN_HUB_TASK,
     state: "in_review",
-    needsHuman: false,
-    willStartAt: null,
-    runningSessions: 0,
-    lastProgressAt: null,
-    url: null,
     ...overrides,
   };
 }
@@ -86,15 +83,54 @@ describe("goalStatus: Needs you counts only explicit waits", () => {
     });
   });
 
-  it("is Needs you when a linked hub task is in needs_input", () => {
+  it("is not Needs you for needs_input that the owner bot answers first", () => {
     const result = goalStatus(
       goal({
         links: links("T-2872"),
-        hubStatuses: new Map([["T-2872", hub({ state: "needs_input" })]]),
+        hubStatuses: new Map([["T-2872", hub({ state: "needs_input", waitingOn: "agent" })]]),
       }),
       NOW,
     );
-    expect(result.status).toBe("needs_you");
+    expect(result).toMatchObject({
+      status: "stalled",
+      hubTasks: [{ id: "T-2872", flag: "waiting_on_agent" }],
+    });
+  });
+
+  it("is Stalled, not Needs you, when the hub lists the task as stalled", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-2872"),
+        hubStatuses: new Map([
+          [
+            "T-2872",
+            hub({
+              needsHuman: true,
+              needsHumanReason: "stalled",
+              state: "running",
+              runningSessions: 1,
+            }),
+          ],
+        ]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({
+      status: "stalled",
+      reason: { kind: "hub_stalled", taskId: "T-2872" },
+      hubTasks: [{ flag: "stalled" }],
+    });
+  });
+
+  it("marks a PR the hub's gate passed as ready to merge, without making it a wait", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-2872"),
+        hubStatuses: new Map([["T-2872", hub({ state: "pr_open", mergeDue: true })]]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "stalled", hubTasks: [{ flag: "merge_due" }] });
   });
 
   it("is not Needs you once the ask was answered, expired or dismissed (pendingAsk false)", () => {
@@ -147,6 +183,17 @@ describe("goalStatus: Moving", () => {
     );
     expect(result).toMatchObject({ status: "moving", reason: { kind: "hub_running" } });
   });
+
+  it("is Moving while a review or test task of the hub's gate runs", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-2872"),
+        hubStatuses: new Map([["T-2872", hub({ state: "pr_open", gateRunning: 1 })]]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "moving", reason: { kind: "hub_running" } });
+  });
 });
 
 describe("goalStatus: Waiting", () => {
@@ -187,15 +234,44 @@ describe("goalStatus: Waiting", () => {
     const result = goalStatus(
       goal({
         links: links("T-2872"),
-        hubStatuses: new Map([["T-2872", hub({ state: "queued", willStartAt: at(13) })]]),
+        hubStatuses: new Map([
+          ["T-2872", hub({ state: "queued", willStart: true, waitUntil: at(13) })],
+        ]),
       }),
       NOW,
     );
     expect(result).toMatchObject({
       status: "waiting",
-      reason: { kind: "hub_queued" },
+      reason: { kind: "hub_queued", at: at(13).toISOString() },
       wakesAt: at(13),
     });
+  });
+
+  it("waits with no time to lapse when the hub does not know when the task starts", () => {
+    const result = goalStatus(
+      goal({
+        links: links("T-2872"),
+        hubStatuses: new Map([["T-2872", hub({ state: "queued", willStart: true })]]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({
+      status: "waiting",
+      reason: { kind: "hub_queued", at: null },
+      wakesAt: null,
+      lapsesAt: null,
+    });
+  });
+
+  it("does not wait on a queued task found only in notes (D6)", () => {
+    const result = goalStatus(
+      goal({
+        item: { title: "Report", notes: "filed T-2872", status: "open", updatedAt: at(8) },
+        hubStatuses: new Map([["T-2872", hub({ state: "queued", willStart: true })]]),
+      }),
+      NOW,
+    );
+    expect(result.status).toBe("stalled");
   });
 
   it("is Waiting, with no time to lapse, on another bot's outcome", () => {

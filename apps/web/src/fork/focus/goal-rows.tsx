@@ -111,6 +111,7 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
                   {task.id}
                 </span>
                 {copy.hubState[task.state]}
+                {task.flag ? `, ${copy.hubFlag[task.flag]}` : null}
                 {task.fromNotes ? `, ${copy.fromNotes}` : null}
               </Chip>
             ))}
