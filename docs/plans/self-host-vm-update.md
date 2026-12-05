@@ -584,6 +584,9 @@ missing or incomplete. It has **no defaults** for the gated values.
 - **P4, rehearsal passed.** T5 (section 11) has passed on a scratch VM that matches the P2 answers:
   same backend and `RAKAZO_DEV_TAILNET` setting. The PR that records the T5 result is linked from
   the config file's comment. **No T6 before P4.**
+  **Re-test, 2026-12-05, `main` at e8370d6** (scratch VM, since deleted; the full report is kept
+  outside the repo): bugs A, B and C are fixed (PR #32). The install-twice variant of F9 was not
+  reproduced; it is an accepted known gap, not a pass (section 11, T5).
 
 ## 6. Tailscale Serve
 
@@ -984,6 +987,15 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
      install made `dev.mjs` move to 5183/3110/7101 (exit 7 after 300 s instead of 6; step 10); and
      a run starting while the unit was down failed the Serve check on a healthy app (section 6).
      Repeat step 4 with the fixes before P4.
+     **Re-test, 2026-12-05, `main` at e8370d6** (scratch VM `rakazo-scratch-t5`, now deleted; the
+     full report is shared outside the repo). Bugs A, B and C are fixed (PR #32): F6 and F6b exit 6,
+     F8 exits 8 in 9 s with `NRestarts` 0 and the deferred migration held, and the recoveries exit
+     0. F9 was run only as the generate variant (`pnpm db:generate` failing on `NEW` and again on
+     `OLD`): exit 9, `HEAD` back on `OLD`, never started, deps-untrusted and down-since written,
+     recovery exit 0. **Known caveat, accepted:** the install-twice variant (`pnpm install` failing
+     on `NEW` and again on `OLD`) has never been reproduced on real pnpm and systemd; only T1
+     covers it, with shims. Both variants share the `install_and_generate` path. It is not counted
+     as a pass; it is an accepted known gap for T6, not a blocker.
   5. The phase-2 numbers, if D2 is (b) or (c): the size and pull time of the fork's app image, and,
      only if the build fallback is kept, the time and peak memory of the Compose image build on a
      VM of the same size (section 13).
