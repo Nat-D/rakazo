@@ -1,6 +1,8 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { forkFocusBoardEnabled } from "@rakazo/core/fork";
 import type { ToolHandler } from "../runs/tools/run-tool-gate.js";
+import { focusListHandler } from "./goals/focus-list-tool.js";
+import { FOCUS_LIST_TOOL, focusListTool } from "./goals/fork-focus-list.tool-definition.js";
 import { withGoalLinkProperties } from "./goals/fork-goal-links.tool-definition.js";
 import {
   wrapScratchpadAdd,
@@ -10,13 +12,16 @@ import {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** The built-in tool list, with the fork's extra parameters when the Focus board is on. */
+/**
+ * The built-in tool list, with the fork's extra parameters and its read-only `focus_list` tool when
+ * the Focus board is on. `focus_list` is not a core tool, so it stays behind `find_tool`.
+ */
 export function forkExtendToolDefinitions(
   tools: ConnectorTool[],
   env: Env = process.env,
 ): ConnectorTool[] {
   if (!forkFocusBoardEnabled(env)) return tools;
-  return tools.map(withGoalLinkProperties);
+  return [...tools.map(withGoalLinkProperties), focusListTool];
 }
 
 const HANDLER_WRAPPERS: Record<string, (upstream: ToolHandler) => ToolHandler> = {
@@ -26,8 +31,9 @@ const HANDLER_WRAPPERS: Record<string, (upstream: ToolHandler) => ToolHandler> =
 };
 
 /**
- * Wraps upstream handlers in the built-in dispatch map with the fork's, in place, when the Focus
- * board is on. In place so the upstream map stays the one constant every lookup reads.
+ * Wraps upstream handlers in the built-in dispatch map with the fork's, and adds the fork's own
+ * tools, in place, when the Focus board is on. In place so the upstream map stays the one constant
+ * every lookup reads.
  */
 export function forkWrapToolHandlers(
   handlers: Map<string, ToolHandler>,
@@ -38,4 +44,5 @@ export function forkWrapToolHandlers(
     const upstream = handlers.get(name);
     if (upstream) handlers.set(name, wrap(upstream));
   }
+  handlers.set(FOCUS_LIST_TOOL, focusListHandler(env));
 }

@@ -1,4 +1,5 @@
 import type { ToolChoiceCase } from "../tool-choice.js";
+import { FORK_FOCUS_LIST_CASES } from "./fork-focus-list-cases.js";
 
 /**
  * Fork cases for goal links (docs/plans/focus-board.md). The link parameters exist only with
@@ -17,4 +18,6 @@ export const FORK_GOAL_LINK_CASES: ToolChoiceCase[] = [
       calls: [{ tool: "scratchpad_update", args: { hubTaskIds: ["~T-2871", "~T-2872"] } }],
     },
   },
+  // The other Focus board cases ride on this list, so upstream's case file keeps one fork hook.
+  ...FORK_FOCUS_LIST_CASES,
 ];

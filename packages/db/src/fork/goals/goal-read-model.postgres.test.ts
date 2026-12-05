@@ -29,6 +29,7 @@ describePostgres("fork goal read model (PostgreSQL)", () => {
     botId: `goal-board-bot-${suffix}`,
     helperBotId: `goal-board-helper-${suffix}`,
     otherBotId: `goal-board-other-${suffix}`,
+    archivedBotId: `goal-board-archived-${suffix}`,
   };
   const now = new Date();
   const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000);
@@ -199,6 +200,17 @@ describePostgres("fork goal read model (PostgreSQL)", () => {
       await goal(`unknown-hub-${suffix}`, { hubTaskIds: ["T-2872"] });
       await goal(`done-${suffix}`, { status: "done" });
 
+      // Goals the Space's board must never show: another Space's, and an archived bot's.
+      await botWithThread(ids.archivedBotId, ids.spaceId);
+      await prisma.bot.update({ where: { id: ids.archivedBotId }, data: { archivedAt: now } });
+      for (const [botId, spaceId] of [
+        [ids.otherBotId, ids.otherSpaceId],
+        [ids.archivedBotId, ids.spaceId],
+      ] as const)
+        await prisma.scratchpadItem.create({
+          data: { id: `hidden-${botId}`, spaceId, botId, userId: ids.userId, title: "Hidden" },
+        });
+
       // Active work that touched no goal.
       await run(`loose-${suffix}`, { status: "running" });
     });
@@ -251,6 +263,30 @@ describePostgres("fork goal read model (PostgreSQL)", () => {
     );
     expect(board.goals).toEqual([]);
     expect(board.botRows.map((row) => row.botId)).toEqual([ids.helperBotId]);
+  });
+
+  it("never returns another Space's or an archived bot's goals, even asked by their id", async () => {
+    const hidden = [`hidden-${ids.otherBotId}`, `hidden-${ids.archivedBotId}`];
+    const board = await system(() => readGoalBoard(prisma, { spaceId: ids.spaceId, now }));
+    for (const itemId of hidden)
+      expect(board.goals.map((goal) => goal.itemId)).not.toContain(itemId);
+    for (const botId of [ids.otherBotId, ids.archivedBotId]) {
+      const narrowed = await system(() =>
+        readGoalBoard(prisma, { spaceId: ids.spaceId, botId, now }),
+      );
+      expect(narrowed).toMatchObject({ goals: [], botRows: [], bots: [] });
+    }
+  });
+
+  it("names the Space's bots from the bot query it already makes", async () => {
+    const board = await system(() => readGoalBoard(prisma, { spaceId: ids.spaceId, now }));
+    expect(board.bots).toHaveLength(2);
+    expect(board.bots).toEqual(
+      expect.arrayContaining([
+        { id: ids.botId, name: ids.botId },
+        { id: ids.helperBotId, name: ids.helperBotId },
+      ]),
+    );
   });
 
   it("makes the same number of queries however many goals there are", async () => {

@@ -188,6 +188,12 @@ describe("forkRoutes", () => {
       });
     });
 
+    it("keeps the bot names the shared read returns out of the board's output", async () => {
+      const { routes } = board();
+      const output = await call(routes.goals.list, {}, { context: { actor } });
+      expect(Object.keys(output).sort()).toEqual(["botRows", "goals", "stallMinutes"]);
+    });
+
     it("leaves every hub task unknown, as before, when the hub observer is not configured", async () => {
       const { db, hubRows } = board();
       const routes = forkRoutes(

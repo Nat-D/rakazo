@@ -37,3 +37,12 @@ These controls show only to the bot's owner, since the nudge run is theirs.
 - Parked goals, goals whose hub task waits on a person or will start by itself, and bots with a run
   in progress or a question waiting are never nudged.
 - Nudge history is kept 90 days. Each sent nudge is also in the audit log as `goal.nudge`.
+
+## Bot read tool
+
+With `FORK_FOCUS_BOARD=on`, bots get one read-only tool, `focus_list`, that lists the goals of every
+bot in their own Space, worst first, as the board shows them (optionally one bot's, with `botId`).
+It returns titles, statuses, reasons and links only: never notes, nudge history or pause state, and
+never another Space. Bots reach it through `find_tool`. Its result counts as outside text, so the
+run treats it as data. It has no write counterpart: nudging and pausing stay in the app. With the
+switch off the tool does not exist.
