@@ -5,7 +5,7 @@ import type { CSSProperties } from "react";
 import { Suspense, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
-import { useDesktopWidth } from "./focus-media";
+import { useFocusOpensSheet } from "./focus-media";
 import { useBotGoalSummary } from "./focus-state";
 import { useGoalCopy } from "./goal-copy";
 
@@ -38,14 +38,15 @@ function cornerStyle({ centred, avatarSize, paddingTop }: RosterTileLayout): CSS
 
 /**
  * A bot's worst goal status on its avatar, only when it is Needs you or Stalled (D9). It is its
- * own control beside the tile's button: on a phone it opens the bot's goals in a sheet, and on
- * a desktop it opens the Focus board on that bot.
+ * own control beside the tile's button. Where Focus opens as a sheet (`useFocusOpensSheet`) it
+ * opens the bot's goals in a sheet; with the full sidebar from 768 px up it opens the Focus board
+ * on that bot.
  */
 export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTileLayout }) {
   const { t } = useLingui();
   const copy = useGoalCopy();
   const summary = useBotGoalSummary(botId);
-  const desktop = useDesktopWidth();
+  const opensSheet = useFocusOpensSheet();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const worst = summary?.worst;
@@ -61,7 +62,7 @@ export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTile
         aria-label={label}
         title={label}
         style={cornerStyle(layout)}
-        onClick={() => (desktop ? navigate(`/app/focus?bot=${botId}`) : setOpen(true))}
+        onClick={() => (opensSheet ? setOpen(true) : navigate(`/app/focus?bot=${botId}`))}
         className={`absolute z-10 flex size-3.5 items-center justify-center rounded-full ring-2 ring-sidebar before:absolute before:-inset-[5px] before:content-[''] focus-visible:outline-none focus-visible:ring-ring ${
           worst === "needs_you"
             ? "bg-warning text-background"
@@ -72,7 +73,10 @@ export function GoalBadge({ botId, layout }: { botId: string; layout: RosterTile
       </button>
       {open ? (
         <Sheet open onOpenChange={setOpen}>
-          <SheetContent side="bottom" className="max-h-[80vh] overflow-auto pb-4">
+          <SheetContent
+            side="bottom"
+            className="mx-auto max-h-[80vh] w-full max-w-lg overflow-auto pb-4 sm:border-x"
+          >
             <SheetHeader>
               <SheetTitle>{t`Goals`}</SheetTitle>
             </SheetHeader>

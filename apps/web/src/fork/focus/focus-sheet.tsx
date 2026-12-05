@@ -4,12 +4,13 @@ import type { PointerEvent } from "react";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
-import { useDesktopWidth } from "./focus-media";
+import { useFocusOpensSheet } from "./focus-media";
 
 /*
- * The phone Focus sheet (docs/plans/focus-board.md, "Phone entry point"). Below 768 px the Focus
- * button opens the board in a bottom sheet instead of the page. Anything may open it through
- * `openFocusSheet`, with a bot picked or not; from 768 px up that opens the page instead.
+ * The Focus sheet (docs/plans/focus-board.md, "Phone entry point"). Below 768 px, or while the
+ * bots sidebar is the minimized rail, Focus opens the board in a bottom sheet instead of the page
+ * (`useFocusOpensSheet`). Anything may open it through `openFocusSheet`, with a bot picked or not;
+ * with the full sidebar from 768 px up that opens the page instead.
  */
 
 const FocusSheetBoard = lazyComponent(() =>
@@ -23,7 +24,8 @@ export function focusBoardPath(botId?: string): string {
   return botId ? `${FOCUS_PATH}?bot=${encodeURIComponent(botId)}` : FOCUS_PATH;
 }
 
-type SheetState = { open: false } | { open: true; botId: string | undefined };
+/** `shown` is false until the host has decided between the sheet and the page for a request. */
+type SheetState = { open: false } | { open: true; botId: string | undefined; shown: boolean };
 
 const CLOSED: SheetState = { open: false };
 let sheet: SheetState = CLOSED;
@@ -43,13 +45,13 @@ function subscribe(listener: () => void) {
 }
 
 /**
- * Opens the Focus board: the sheet below 768 px, the page from 768 px up. `botId` picks that
- * bot's chip. Returns false, and does nothing, while no host is mounted (the switch is off, or
+ * Opens the Focus board by `useFocusOpensSheet`'s rule: the sheet, or the page with the full
+ * sidebar from 768 px up. `botId` picks that bot's chip. Returns false, and does nothing, while no host is mounted (the switch is off, or
  * the shell is not on screen).
  */
 export function openFocusSheet(botId?: string): boolean {
   if (hosts.length === 0) return false;
-  sheet = { open: true, botId };
+  sheet = { open: true, botId, shown: false };
   notify();
   return true;
 }
@@ -63,7 +65,7 @@ export function closeFocusSheet() {
 /** Picks a bot chip in the open sheet, or All with no id. */
 export function setFocusSheetBot(botId: string | undefined) {
   if (!sheet.open) return;
-  sheet = { open: true, botId };
+  sheet = { ...sheet, botId };
   notify();
 }
 
@@ -105,17 +107,23 @@ const SWIPE_CLOSE_PX = 80;
 function FocusSheetOwner() {
   const { t } = useLingui();
   const state = useFocusSheet();
-  const desktop = useDesktopWidth();
+  const opensSheet = useFocusOpensSheet();
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
-  // From 768 px up, an open request opens the page.
+  // Each request is decided once, so minimizing or widening later leaves an open sheet open.
   const botId = state.open ? state.botId : undefined;
+  const pending = state.open && !state.shown;
   useEffect(() => {
-    if (!state.open || !desktop) return;
+    if (!pending || sheet.open === false) return;
+    if (opensSheet) {
+      sheet = { ...sheet, shown: true };
+      notify();
+      return;
+    }
     closeFocusSheet();
     navigate(focusBoardPath(botId));
-  }, [state.open, botId, desktop, navigate]);
+  }, [pending, opensSheet, botId, navigate]);
 
   // Anything in the sheet that navigates (Open chat, a bot's name, Open full board) closes it.
   const shownPath = useRef(pathname);
@@ -134,13 +142,14 @@ function FocusSheetOwner() {
     if (!cancelled && moved >= SWIPE_CLOSE_PX) closeFocusSheet();
   };
 
-  if (!state.open || desktop) return null;
+  if (!state.open || !state.shown) return null;
   return (
     <Sheet open onOpenChange={(open) => (open ? undefined : closeFocusSheet())}>
       <SheetContent
         side="bottom"
         data-focus-sheet
-        className="max-h-[80vh] gap-0 overflow-auto rounded-t-2xl pb-4"
+        // Centred and capped on wide screens (a Fold's inner screen, a tablet, a desktop rail).
+        className="mx-auto max-h-[80vh] w-full max-w-lg gap-0 overflow-auto rounded-t-2xl pb-4 sm:border-x"
         style={dragY ? { transform: `translateY(${dragY}px)`, transition: "none" } : undefined}
       >
         <div

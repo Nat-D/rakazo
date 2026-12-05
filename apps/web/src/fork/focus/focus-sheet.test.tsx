@@ -29,7 +29,7 @@ vi.mock("../../components/IconTooltip", () => ({
   IconTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 
-import { ForkSidebarHeaderSlot } from "../fork-slots";
+import { ForkRosterTileBadge, ForkSidebarHeaderSlot } from "../fork-slots";
 import { FocusPage } from "./FocusPage";
 import { openFocusSheet } from "./focus-sheet";
 
@@ -70,10 +70,11 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setWidth(false);
   rpcMock.goals.summary.mockReset().mockResolvedValue({ enabled: true, bots: [] });
-  rpcMock.goals.list.mockReset().mockResolvedValue({
-    goals: [goal("Ship it", "chief", "moving"), goal("Fix the test", "research", "stalled")],
+  const goals = [goal("Ship it", "chief", "moving"), goal("Fix the test", "research", "stalled")];
+  rpcMock.goals.list.mockReset().mockImplementation(async (input?: { botId?: string }) => ({
+    goals: goals.filter((row) => !input?.botId || row.botId === input.botId),
     botRows: [],
-  });
+  }));
   rpcMock.bots.list
     .mockReset()
     .mockResolvedValue([bot("chief", "Chief"), bot("research", "Research")]);
@@ -207,6 +208,44 @@ it("from 768 px up the Focus button and openFocusSheet open the page", async () 
   await settle();
   expect(location).toBe("/app/focus?bot=research");
   expect(document.querySelector("[data-focus-sheet]")).toBeNull();
+});
+
+it("from 768 px up with the mini rail, the Focus button opens the sheet with the bot chips", async () => {
+  setWidth(true);
+  await render("/app/chief", <ForkSidebarHeaderSlot mini />);
+  await click(document.querySelector("[data-fork-focus-button]"));
+  expect(location).toBe("/app/chief");
+  expect(document.querySelector("[data-focus-sheet]")).not.toBeNull();
+  expect(pressed()).toEqual(["all"]);
+  expect(chip("research")).not.toBeNull();
+});
+
+it("leaves an open sheet open when the rail is turned off", async () => {
+  setWidth(true);
+  await render("/app/chief", <ForkSidebarHeaderSlot mini />);
+  await click(document.querySelector("[data-fork-focus-button]"));
+  await render("/app/chief", <ForkSidebarHeaderSlot mini={false} />);
+  expect(location).toBe("/app/chief");
+  expect(document.querySelector("[data-focus-sheet]")).not.toBeNull();
+});
+
+it("from 768 px up with the mini rail, the goal badge opens the bot's goals sheet", async () => {
+  setWidth(true);
+  rpcMock.goals.summary.mockResolvedValue({
+    enabled: true,
+    bots: [{ botId: "research", marks: [{ status: "stalled", lapsesAt: null }] }],
+  });
+  const layout = { centred: true, avatarSize: 40, paddingTop: 4 };
+  await render(
+    "/app/chief",
+    <>
+      <ForkSidebarHeaderSlot mini />
+      <ForkRosterTileBadge botId="research" layout={layout} />
+    </>,
+  );
+  await click(document.querySelector("[data-goal-badge]"));
+  expect(location).toBe("/app/chief");
+  expect(rows()).toEqual(["Fix the test"]);
 });
 
 it("does nothing while no Focus button is mounted", () => {

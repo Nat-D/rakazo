@@ -863,17 +863,29 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
       none. `ForkPhoneMenuSlot` stays exported and rendered by upstream's one-line hook, but returns
       `null`, so the upstream file is unchanged. (Revision 2 hid the button below `md` and listed
       Focus in the phone footer menu, next to Board.)
-    - Below 768 px the button opens the board as a bottom sheet (`fork/focus/focus-sheet.tsx`,
-      like the goal badge's sheet: `side="bottom"`, `max-h-[80vh]`, scrollable, title "Focus")
-      instead of navigating. The sheet holds the board's rows for every bot, worst first, with the
+    - **The rule (Nat, 5 Dec 2026, replacing a width-only rule):** Focus opens as a slide-up sheet
+      when the screen is below 768 px **or** the bots sidebar is the minimized rail (the roster's
+      `mini`, at any width). Only the full sidebar (list or tiles, not minimized) from 768 px up
+      opens the `/app/focus` page. Reason: a Galaxy Fold's inner screen is 768 px and up, and Nat
+      uses the minimized rail there. `useFocusOpensSheet()` (`fork/focus/focus-media.ts`, also
+      exported from `fork-slots.tsx`) is the one place this is decided; the header button, the goal
+      badge and the coming bot menu "Goals" item read it. The roster's `mini` comes from the
+      sidebar header, which already passes it to `ForkSidebarHeaderSlot`; the slot publishes it to
+      a fork store, so no upstream file changes. Each open request is decided once, so turning the
+      rail on or off with the sheet open leaves it open.
+    - The button opens the board as a bottom sheet (`fork/focus/focus-sheet.tsx`, like the goal
+      badge's sheet: `side="bottom"`, `max-h-[80vh]`, scrollable, title "Focus") instead of
+      navigating. On wide screens both sheets are centred and capped at `max-w-lg`, never edge to
+      edge. The sheet holds the board's rows for every bot, worst first, with the
       same row actions, lazily loaded from `FocusPage.tsx` (`FocusSheetBoard`). An "Open full
       board" link goes to `/app/focus`, keeping the picked bot. Anything in the sheet that
       navigates (Open chat, a bot's name, Open full board) closes it, and Escape, the overlay and a
-      swipe down on its handle close it too. From 768 px up the button opens `/app/focus`, as
-      before. Deep links to `/app/focus` work at every width.
+      swipe down on its handle close it too. With the full sidebar from 768 px up the button opens
+      `/app/focus`, as before. Deep links to `/app/focus` work at every width.
     - `openFocusSheet(botId?)` (exported from `focus-sheet.tsx` and `fork-slots.tsx`) opens the
       sheet on a bot from anywhere in the shell, such as a future "Goals" item in a bot's
-      press-and-hold menu. From 768 px up it opens `/app/focus?bot=<id>` instead. It does nothing
+      press-and-hold menu. With the full sidebar from 768 px up it opens `/app/focus?bot=<id>`
+      instead. It does nothing
       while no Focus button is mounted (switch off).
     - The page has no "Open full board" link: the sheet is the phone's quick look, the page the
       full one.
@@ -922,7 +934,8 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
   - The badge has a 24 × 24 px hit area made with a pseudo-element. Tapping it opens a bottom `Sheet`
     listing that bot's goals: the same rows as the board, stacked, with the Nudge button.
   - Tapping anywhere else on the tile opens the chat, as today. Long-press keeps the context menu.
-  - On desktop, clicking the badge opens `/app/focus?bot=<id>`.
+  - The badge follows `useFocusOpensSheet()`: the sheet below 768 px or with the minimized rail at
+    any width, and `/app/focus?bot=<id>` with the full sidebar from 768 px up.
 - **Code layout.** The badge is `apps/web/src/fork/focus/goal-badge.tsx`. `sidebar/` gains no file, and
   `phone-rail.tsx` is unchanged.
 
@@ -1188,10 +1201,16 @@ touches and why, copied from the tables above.
   - with the rail on, the Focus button is in the rail, sized and aligned like the toggle and
     Create. Escape, the overlay and a swipe down on the handle each close the sheet. A bot chip
     filters it, Open chat goes to that bot and closes it, and "Open full board" keeps the bot.
-- **`focus-board.spec.ts`** at desktop width: the button still opens the page, and the bot chips
-  follow and write `?bot=`.
+- **`focus-board.spec.ts`** at desktop width: with the full sidebar the button and the badge open
+  the page, and the bot chips follow and write `?bot=`. In the mini rail (1400 and 768 px wide) the
+  badge opens its Goals sheet and the button the Focus sheet.
+- **`focus-sheet-wide.spec.ts`** at 1280×900 and 880×1000 (Fold-like): with the mini rail the
+  button opens the sheet, centred and at most 512 px wide, with the bot chips; with the full
+  sidebar it opens `/app/focus`.
 - **Unit (`focus-sheet.test.tsx`):** chip filtering and `?bot=` sync on the page, the sheet below
-  768 px, `openFocusSheet` with a bot preselected, and the page from 768 px up.
+  768 px and with the mini rail at any width, `openFocusSheet` with a bot preselected, the page
+  with the full sidebar from 768 px up, the badge following the same rule, and an open sheet
+  staying open when the rail is turned off.
 - **`focus-switch-off.spec.ts`:** with the switch off, no Focus button (desktop or phone width), no
   badge, `/app/focus` is not routed.
 - **Existing specs stay green unchanged:** `phone-sidebar-rail.spec.ts`, `sidebar-mini-resize.spec.ts`
@@ -1299,7 +1318,8 @@ touches and why, copied from the tables above.
   - (b) A one-time backfill into `hubTaskIds`. That is a data write on the live database.
 - **D13. Where the board lives.**
   - (a) **Recommended:** the page `/app/focus`, opened from the sidebar header (Nat, 5 Dec 2026: no
-    phone footer menu entry; below 768 px the button opens the board in a bottom sheet).
+    phone footer menu entry; below 768 px or with the minimized rail the button opens the board in a
+    bottom sheet).
   - (b) A sidebar mode like Activity. No new page, but cramped for the row actions.
 - **D14. Overlap with daily check-ins.**
   - (a) **Recommended:** leave the strategic check-in unchanged for now.

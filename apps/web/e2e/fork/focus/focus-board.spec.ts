@@ -70,7 +70,7 @@ test("the board lists goals worst first under their bots, with chips and pauses"
   await expect.poll(() => pauses).toEqual([{ itemId: "Ship the billing export", paused: true }]);
 });
 
-test("the badge sits on the avatar in the list and the mini rail, and opens the board on that bot", async ({
+test("the badge sits on the avatar in the list and the mini rail, opens its goals in the rail and the board from the list", async ({
   page,
 }, testInfo) => {
   const bots = await setUpBots(page, "badge");
@@ -98,6 +98,16 @@ test("the badge sits on the avatar in the list and the mini rail, and opens the 
   expect(unread.x).toBeGreaterThan(avatar.x + avatar.width / 2);
   await captureScreenshot(page, testInfo, "fork-focus-badge-mini-rail");
 
+  // With the mini rail on, Focus opens as a sheet at any width (Nat, 5 Dec 2026).
+  await badge(page, bots.research).click();
+  const goals = page.getByRole("dialog", { name: "Goals" });
+  await expect(goals.locator("[data-goal-row]")).toHaveCount(1);
+  await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
+  await page.keyboard.press("Escape");
+  await expect(goals).toBeHidden();
+
+  // With the full sidebar the badge opens the board on that bot.
+  await page.getByTestId("restore-bots-sidebar").click();
   await badge(page, bots.research).click();
   await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.research}$`));
   await expect.poll(() => rowStatuses(page)).toEqual([["Fix the flaky import test", "stalled"]]);
@@ -115,7 +125,9 @@ test("the badge sits on the avatar in the list and the mini rail, and opens the 
 test.describe("at 768 px", () => {
   test.use({ viewport: { width: 768, height: 900 } });
 
-  test("the mini rail keeps the Focus button and the badge", async ({ page }) => {
+  test("the mini rail keeps the Focus button and the badge, and both open sheets", async ({
+    page,
+  }) => {
     const bots = await setUpBots(page, "768");
     await mockGoals(page, bots);
     await page.goto(`/app/${bots.chief}`);
@@ -123,7 +135,13 @@ test.describe("at 768 px", () => {
     await expect(page.locator("[data-fork-focus-button]")).toBeVisible();
     await expect(badge(page, bots.chief)).toBeVisible();
     await badge(page, bots.chief).click();
-    await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.chief}$`));
+    const goals = page.getByRole("dialog", { name: "Goals" });
+    await expect(goals).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(goals).toBeHidden();
+    await page.locator("[data-fork-focus-button]").click();
+    await expect(page.getByRole("dialog", { name: "Focus" })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
   });
 });
 
