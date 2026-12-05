@@ -1,7 +1,13 @@
 import { goalsChanged } from "@rakazo/adapters/fork";
 import { ClientError } from "@rakazo/core";
 import type { ThreadEvents } from "@rakazo/db";
-import { goalBoardSummary, readGoalBoard, setGoalNudgePaused } from "@rakazo/db/fork";
+import type { ReadHubStatuses } from "@rakazo/db/fork";
+import {
+  goalBoardSummary,
+  readGoalBoard,
+  readHubTaskStatuses,
+  setGoalNudgePaused,
+} from "@rakazo/db/fork";
 import type { RouterContext } from "../routes/context.js";
 import { readForkEnv } from "./fork-env.js";
 
@@ -65,15 +71,28 @@ class GoalNotFoundError extends ClientError {
 export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env = process.env) {
   const { deps, authed } = ctx;
   const enabled = () => readForkEnv(env).focusBoard;
+  // Without the hub observer configured every hub task stays unknown, exactly as in PR 2, even
+  // if cache rows remain from before it was switched off.
+  const readHubStatuses = (): ReadHubStatuses | undefined =>
+    readForkEnv(env).hubObserver
+      ? (spaceId, taskIds) => readHubTaskStatuses(deps.prisma, spaceId, taskIds)
+      : undefined;
   return {
     goals: {
       list: authed.goals.list.handler(async ({ context, input }) => {
         if (!enabled()) throw new FocusBoardOffError();
-        return readGoalBoard(deps.prisma, { spaceId: context.actor.spaceId, botId: input.botId });
+        return readGoalBoard(deps.prisma, {
+          spaceId: context.actor.spaceId,
+          botId: input.botId,
+          readHubStatuses: readHubStatuses(),
+        });
       }),
       summary: authed.goals.summary.handler(async ({ context }) => {
         if (!enabled()) return { enabled: false, bots: [] };
-        const board = await readGoalBoard(deps.prisma, { spaceId: context.actor.spaceId });
+        const board = await readGoalBoard(deps.prisma, {
+          spaceId: context.actor.spaceId,
+          readHubStatuses: readHubStatuses(),
+        });
         return { enabled: true, bots: goalBoardSummary(board) };
       }),
       setNudgePaused: authed.goals.setNudgePaused.handler(async ({ context, input }) => {

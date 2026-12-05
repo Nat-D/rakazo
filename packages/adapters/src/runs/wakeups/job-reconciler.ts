@@ -133,6 +133,8 @@ export function createJobReconciler(
     reconcileDeadJobs?: () => Promise<void>;
     /** Gives chat messages whose backup job was lost a new one. */
     reconcileChatDelivery?: () => Promise<void>;
+    // fork: focus board (fork housekeeping, see packages/adapters/src/fork/fork-housekeeping.ts)
+    forkHousekeeping?: () => Promise<void>;
     /** The process's database outage streak; defaults to the shared one. */
     outage?: DatabaseOutage;
   },
@@ -180,6 +182,7 @@ export function createJobReconciler(
     deps.reconcileIdleComputers,
     deps.reconcileDeadJobs,
     deps.reconcileChatDelivery,
+    deps.forkHousekeeping, // fork: focus board
   ].filter((reconcile) => reconcile !== undefined);
   const housekeepingRunning = new Map<() => Promise<void>, Promise<void>>();
   const startHousekeeping = () => {

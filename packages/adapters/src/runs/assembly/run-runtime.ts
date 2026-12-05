@@ -32,6 +32,8 @@ import { cliModelRuntime } from "../../cli-models/runtime.js";
 import { reconcileCloudAgents } from "../../cloud-agents/cloud-agent-service.js";
 import { createIdleComputerSweeper } from "../../computers/computer-idle.js";
 import { reconcileComputerUpdates } from "../../computers/computer-update.js";
+// fork: focus board
+import { createForkHousekeeping } from "../../fork/fork-housekeeping.js";
 import { createConnectorStack } from "../../integrations/connector-registry.js";
 import type { RemoteConnectorDependencies } from "../../integrations/installed-connectors.js";
 import { InstalledConnectorProvider } from "../../integrations/installed-connectors.js";
@@ -494,5 +496,6 @@ export function createRunReconciler(
     ),
     reconcileIdleComputers: createIdleComputerSweeper({ prisma, jobs }),
     reconcileEndedRoutines: () => deleteStrandedEndedRoutines({ prisma, events: deps.events }),
+    forkHousekeeping: createForkHousekeeping({ prisma, events: deps.events }), // fork: focus board
   });
 }
