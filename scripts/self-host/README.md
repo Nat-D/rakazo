@@ -89,12 +89,24 @@ an update runs the script version from the old commit. What it does (plan sectio
 5. Fast-forward `main` to the pinned SHA, `pnpm install --frozen-lockfile`, `pnpm db:generate`.
    Tracked files a lifecycle script changed are restored and named in the summary.
 6. Start once. Every start runs migrations, so it starts once. When a deferred migration is held
-   back, the Vite cache is cleared before that start, because there is no retry then.
+   back, the Vite cache is cleared before that start, because there is no retry then. Right before
+   the start it checks 5173, 3100 and 7091 are still free (a process that bound one during the
+   backup or install is exit 6, not started). The start runs with a runtime drop-in,
+   `$XDG_RUNTIME_DIR/systemd/user/rakazo.service.d/zz-rakazo-update-no-restart.conf`
+   (`Restart=no`, then `systemctl --user daemon-reload`), so that a crash after it is not followed
+   by systemd's own restart, which would be a second migration run. The script removes the
+   drop-in and reloads again when it exits, whatever the exit code; the unit file is never
+   changed.
 7. Smoke test (plan section 9): unit active, api `/health` and `/ready`, supervisor `/health`, the
    worker (a process in the unit whose working directory is `apps/worker`; the heartbeat file is
    supporting evidence only), loopback listeners in the unit on all three ports, web `/`, the
    module-graph crawl, the journal, and Serve unchanged. If only the crawl or the journal check
-   failed and nothing is held back, it retries once with a cleared Vite cache.
+   failed and nothing is held back, it retries once with a cleared Vite cache. Throughout, two
+   things end the test at once and stop the unit: systemd restarted it or is about to
+   (`NRestarts` grew, or `auto-restart`; the fallback if the drop-in could not be loaded), exit 8;
+   and `dev.mjs` moved off the default ports (its `[dev] Open …:<port>` line names another web
+   port, or the unit listens one `choosePorts()` block up while a default port has no listener of
+   its own), exit 6.
 
 Options: `--clear-vite-cache` (clear before the start), `--apply-deferred` (allow a repair run,
 where `origin/main` has not moved, that applies held deferred migrations), `--allow-rolled-back`
@@ -110,19 +122,21 @@ strings.
 **6, 8, 9, 10 and 11 mean Rakazo is down.** The last line then starts with `RAKAZO IS DOWN:` and names
 the next step. Whoever ran the script relays a non-zero exit to Nat at once; there is no pager.
 
-| Code | Meaning                                                                                                                                                                                                               | Service after the exit                                                                       |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| 0    | Updated (or repair run), smoke test passed                                                                                                                                                                            | running the new code                                                                         |
-| 2    | Refused before anything changed (preflight, settings, lock, first-run dump, rolled-back commit, repair run with held migrations; for the rollback, a held migration already applied, before the stop or while it ran) | untouched (applied while the rollback ran: restarted on the unchanged tree)                  |
-| 3    | Not a fast forward, the fetch failed, or the fast-forward to the pinned SHA failed                                                                                                                                    | running the old code                                                                         |
-| 4    | Backup failed, or Postgres changed across the stop; for `--restore-db`, the safety dump, the restore into the temp database, its check or a rename failed (the live database is untouched, the temp one dropped)      | running the old code, restarted without a fresh backup (the summary names the previous dump) |
-| 5    | Install or generate failed on the new code; rolled back to the old code, which passed                                                                                                                                 | running the old code                                                                         |
-| 6    | A port is still held after the stop                                                                                                                                                                                   | **down**                                                                                     |
-| 7    | Running, but a smoke check failed                                                                                                                                                                                     | running, **degraded**                                                                        |
-| 8    | The unit failed to start, or stopped during the smoke test                                                                                                                                                            | **down**                                                                                     |
-| 9    | `node_modules` may not match the code (install failed on the old code too, the run was interrupted during install, or the fast-forward failed in the run after such an interruption)                                  | **down**, on purpose                                                                         |
-| 10   | The run stopped the unit and failed before its dump, and a start would apply a held deferred migration with no dump from this run                                                                                     | **down**, on purpose                                                                         |
-| 11   | `--restore-db`: a rename failed halfway and could not be undone, so no database has the live name                                                                                                                     | **down**, on purpose                                                                         |
+| Code     | Meaning                                                                                                                                                                                                               | Service after the exit                                                                                                                                  |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0        | Updated (or repair run), smoke test passed                                                                                                                                                                            | running the new code                                                                                                                                    |
+| 2        | Refused before anything changed (preflight, settings, lock, first-run dump, rolled-back commit, repair run with held migrations; for the rollback, a held migration already applied, before the stop or while it ran) | untouched (applied while the rollback ran: restarted on the unchanged tree)                                                                             |
+| 3        | Not a fast forward, the fetch failed, or the fast-forward to the pinned SHA failed                                                                                                                                    | running the old code                                                                                                                                    |
+| 4        | Backup failed, or Postgres changed across the stop; for `--restore-db`, the safety dump, the restore into the temp database, its check or a rename failed (the live database is untouched, the temp one dropped)      | running the old code, restarted without a fresh backup (the summary names the previous dump)                                                            |
+| 5        | Install or generate failed on the new code; rolled back to the old code, which passed                                                                                                                                 | running the old code                                                                                                                                    |
+| 6        | A port is still held after the stop, was taken before the start, or `dev.mjs` moved to other ports after the start (the unit is stopped at once)                                                                      | **down**                                                                                                                                                |
+| 7        | Running, but a smoke check failed                                                                                                                                                                                     | running, **degraded**                                                                                                                                   |
+| 8        | The unit failed to start, stopped during the smoke test, or systemd restarted it after the script's start (the unit is stopped at once)                                                                               | **down**                                                                                                                                                |
+| 9        | `node_modules` may not match the code (install failed on the old code too, the run was interrupted during install, or the fast-forward failed in the run after such an interruption)                                  | **down**, on purpose                                                                                                                                    |
+| 10       | The run stopped the unit and failed before its dump, and a start would apply a held deferred migration with no dump from this run                                                                                     | **down**, on purpose                                                                                                                                    |
+| 11       | `--restore-db`: a rename failed halfway and could not be undone, so no database has the live name                                                                                                                     | **down**, on purpose                                                                                                                                    |
+| 130, 143 | Interrupted (SIGINT, SIGTERM); 9 or 10 instead under those exits' conditions                                                                                                                                          | between the stop and the start: running the old code, restarted by the trap (down if it was down before the run); after the start: as the start left it |
+| other    | An unexpected command failure; a bug, see the run log                                                                                                                                                                 | as for 130 and 143                                                                                                                                      |
 
 If the unit was not running when the run started, a failure after the stop leaves it down: exits
 2, 3 and 4 then also end with `RAKAZO IS DOWN:` and write `down-since`.
@@ -211,9 +225,14 @@ same ports.
 
 Read the `RAKAZO IS DOWN:` line; `~/.local/state/rakazo-update/down-since` records when.
 
-- **Exit 6:** a process outside the unit took a port during the stop. Stop that process, then
-  `systemctl --user start rakazo.service`.
+- **Exit 6:** a process outside the unit took a port during the stop, the backup or the install.
+  Stop that process, then `systemctl --user start rakazo.service`. If the unit had started and
+  `dev.mjs` moved to other ports, that start already ran the migrations: the `RAKAZO IS DOWN:` line
+  then names any migration it held back, and starting again applies it (ask Nat first, or run
+  `rollback-vm.sh` instead).
 - **Exit 8:** see the journal lines printed above it. Roll back with `rollback-vm.sh` or ask Nat.
+  When the line says systemd restarted the unit, the script stopped it so that no further start
+  runs migrations; do not start it by hand on that code.
 - **Exit 9:** do not `systemctl --user start` the unit by hand: it would run the code on
   dependencies installed for other code. Run `update-vm.sh` again when the network is back; it
   installs and generates before its single start. After an interrupted rollback, run
@@ -243,13 +262,30 @@ not lead to is refused; ask Nat.
 
 **Manual restarts, reboots and systemd's restart-on-failure are migration runs too.** Each applies
 any held deferred migration, which ends the window in which a code-only rollback is safe. That is
-unchanged from before these scripts.
+unchanged from before these scripts, except during a run: from the script's start until it exits,
+the runtime drop-in above turns `Restart=` off, and a restart that happens anyway stops the unit
+(exit 8). If a run was killed before it could remove the drop-in, the next run removes it; until
+then (or a reboot, since it lives in `$XDG_RUNTIME_DIR`) the unit is not restarted on failure.
 
 **Tailscale Serve.** The scripts never change Serve or Funnel. They only read
 `tailscale serve status --json` before the stop and after the start, and a difference fails the
 run (exit 7). With `RAKAZO_DEV_TAILNET=1`, `dev.mjs` turns Serve off when it exits and on after
-each start, so the phone gets a connection error while the app is down. What a plain stop and the
-unit-scoped kill actually do is recorded by T5 step 4, which has not run yet.
+each start. T5 step 4 observed, on a scratch VM with the live unit's shape (no `ExecStop`,
+`KillMode=mixed`, `TimeoutStopSec=30`, `Restart=on-failure`, `RestartSec=10`):
+
+- a plain `systemctl --user stop rakazo.service` calls `tailscale serve --https=5173 off`: Serve
+  is off while the app is down, and the phone gets a connection error;
+- the unit-scoped `systemctl --user kill --signal=SIGKILL rakazo.service` makes no `off` call, so
+  Serve stays on and points at a closed port (a proxy error on the phone). With `KillMode=mixed`
+  that command also prints `Failed to send signal SIGKILL to auxiliary processes: Invalid
+  argument` and exits non-zero while the unit's processes still die; the scripts log it and let
+  the port check decide.
+
+So after a failed run Serve is usually off. When a run starts while the unit is not active
+(`down-since` from an earlier exit, or stopped by hand), the reading before the stop is that
+"down" state, and the smoke test instead expects what the unit sets: 5173 proxied to
+`http://127.0.0.1:5173`, every other Serve entry as read. When the unit was active, the reading is
+compared as it is.
 
 ## Check the web app by hand: `smoke-dev.mjs`
 

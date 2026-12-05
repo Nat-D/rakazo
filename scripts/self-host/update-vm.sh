@@ -7,7 +7,7 @@
 # Usage: scripts/self-host/update-vm.sh [--probe] [--apply-deferred] [--allow-rolled-back]
 #                                       [--clear-vite-cache]
 # Exit codes (README "Exit codes"): 0 ok, 2 refused, 3 not a fast forward, 4 backup, 5 rolled back
-# to the old code, 6/8/9/10 down, 7 degraded.
+# to the old code, 6/8/9/10/11 down, 7 degraded.
 set -euo pipefail
 
 usage() {
@@ -91,13 +91,14 @@ roll_back_to_old() {
   fi
   clear_deps_marker
   restore_tracked_changes
-  start_unit
+  start_unit || die_port_taken
   local code=0
   smoke || code=$?
   sum "restarts   $STARTS (on the old code after the failed install)"
   case $code in
     0) die 5 "install or generate failed on the new code; rolled back to the old code, which passed the smoke test" ;;
-    8) DOWN_REASON="the old code failed to start after the automatic rollback; ask Nat"; die 8 "the old code failed to start" ;;
+    6) DOWN_REASON=$GUARD_REASON; die 6 "after the automatic rollback: $SMOKE_FAILED" ;;
+    8) DOWN_REASON=${GUARD_REASON:-"the old code failed to start after the automatic rollback; ask Nat"}; die 8 "the old code failed to start" ;;
     *) die 7 "rolled back to the old code, but its smoke test failed: $SMOKE_FAILED" ;;
   esac
 }
@@ -192,8 +193,7 @@ main() {
     die 2 "repair run: a restart now applies held deferred migration(s) $names and ends the code-only rollback window; pass --apply-deferred to do it anyway"
   fi
 
-  SERVE_BEFORE=$(serve_reading)
-  [[ $(unit_state) == active ]] && WAS_ACTIVE=1
+  record_serve_before
   stop_unit
   ensure_postgres
   backup_db
@@ -238,7 +238,7 @@ main() {
   fi
 
   step "start"
-  start_unit
+  start_unit || die_port_taken
   local code=0
   smoke || code=$?
   if ((code == 7 && SMOKE_RETRYABLE)); then
@@ -252,7 +252,7 @@ main() {
         die 6 "port still held after the retry's stop"
       fi
       clear_vite_cache "retry after a failed module graph or journal check"
-      start_unit
+      start_unit || die_port_taken
       code=0
       smoke || code=$?
     else
@@ -267,7 +267,8 @@ main() {
   sum "           database restore: rollback-vm.sh --restore-db --yes-lose-writes-since $RUN_STAMP (not rehearsed yet; ask Nat)"
   case $code in
     0) ;;
-    8) DOWN_REASON="the unit failed on the new code; roll back with scripts/self-host/rollback-vm.sh or ask Nat"; die 8 "the unit failed after the start" ;;
+    6) DOWN_REASON=$GUARD_REASON; die 6 "$SMOKE_FAILED" ;;
+    8) DOWN_REASON=${GUARD_REASON:-"the unit failed on the new code; roll back with scripts/self-host/rollback-vm.sh or ask Nat"}; die 8 "the unit failed after the start" ;;
     *) die 7 "the unit runs, but a check failed: $SMOKE_FAILED" ;;
   esac
 

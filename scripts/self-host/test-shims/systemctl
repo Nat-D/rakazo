@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # T1 shim: the rakazo.service user unit. A start emulates dev.mjs's migrate (a deferred migration
 # is held the first time a start sees it and applied by the next), then stamps the fake /proc
-# start times and the worker heartbeat.
+# start times and the worker heartbeat. Like the live unit (T5): Restart=on-failure loops a
+# crashing start in 'activating (auto-restart)', one automatic start every few queries; a plain
+# stop runs dev.mjs's exit handler (Serve off), the unit-scoped SIGKILL does not.
 source "$(dirname "$0")/_common"
 record "systemctl $*"
 args=" $* "
@@ -30,6 +32,35 @@ migrate() {
   fi
 }
 
+DROPINS="$XDG_RUNTIME_DIR/systemd/user/rakazo.service.d"
+AUTO="$SHIM_STATE/auto-restart"
+
+# Restart= as loaded: the unit file alone until the first daemon-reload, which adds the drop-ins.
+restart_setting() {
+  if [[ -f $SHIM_STATE/restart.loaded ]]; then cat "$SHIM_STATE/restart.loaded"; return; fi
+  sed -n 's/^Restart=//p' "$SHIM_STATE/unit.txt" | tail -n1 | grep . || echo no
+}
+reload_restart_setting() {
+  local value=no file
+  for file in "$SHIM_STATE/unit.txt" "$DROPINS"/*.conf; do
+    [[ -f $file ]] || continue
+    value=$(sed -n 's/^Restart=//p' "$file" | tail -n1 | grep . || echo "$value")
+  done
+  echo "$value"
+}
+
+# An automatic restart is due after a few queries (RestartSec): run it then.
+tick() {
+  [[ -f $AUTO ]] || return 0
+  local left
+  left=$(($(cat "$AUTO") - 1))
+  if ((left > 0)); then echo "$left" >"$AUTO"; return 0; fi
+  rm -f "$AUTO"
+  echo $(($(cat "$SHIM_STATE/nrestarts" 2>/dev/null || echo 0) + 1)) >"$SHIM_STATE/nrestarts"
+  record "AUTO-RESTART"
+  start
+}
+
 start() {
   local n now ticks pid
   n=$(($(cat "$SHIM_STATE/starts" 2>/dev/null || echo 0) + 1))
@@ -39,12 +70,23 @@ start() {
   if [[ -f $K/on-start ]]; then bash "$K/on-start"; fi
   echo "[dev] start $n" >>"$SHIM_STATE/journal"
   if [[ -f $K/journal-on-start ]]; then cat "$K/journal-on-start" >>"$SHIM_STATE/journal"; fi
-  if [[ $(knob_value start-result active) != active ]]; then
-    knob_value start-result >"$SHIM_STATE/unit.state"
+  if knob moved-ports; then
+    echo "[dev] Open https://vm.example.ts.net:5183 from any device on your tailnet" >>"$SHIM_STATE/journal"
+  fi
+  if [[ $(knob_value start-result active) != active ]] || { knob start-fail-once && ((n == 1)); }; then
     echo "Error: the dev server failed" >>"$SHIM_STATE/journal"
+    if [[ $(restart_setting) =~ ^(on-failure|always|on-abnormal)$ ]]; then
+      echo activating >"$SHIM_STATE/unit.state"
+      knob_value restart-after 3 >"$AUTO"
+    else
+      knob_value start-result failed >"$SHIM_STATE/unit.state"
+    fi
     return 0
   fi
   echo active >"$SHIM_STATE/unit.state"
+  if knob moved-ports; then echo "5183 5183" >"$SHIM_STATE/serve"
+  elif knob serve-changed; then echo "5173 5183" >"$SHIM_STATE/serve"
+  else echo "5173 5173" >"$SHIM_STATE/serve"; fi
   now=$(date +%s%3N)
   ticks=$(((now + 500) * $(getconf CLK_TCK) / 1000))
   for pid in $(ls "$RAKAZO_UPDATE_PROC" | grep -E '^[0-9]+$'); do
@@ -59,23 +101,50 @@ case "$1" in
   cat) cat "$SHIM_STATE/unit.txt" ;;
   show-environment) cat "$SHIM_STATE/manager.env" 2>/dev/null ;;
   show)
+    tick
     if [[ $* == *KillMode* ]]; then
-      printf 'KillMode=control-group\nTimeoutStopUSec=1min 30s\n'
+      printf 'KillMode=mixed\nTimeoutStopUSec=30s\n'
+    elif [[ $* == *NRestarts* || $* == *SubState* ]]; then
+      case $(unit_state) in
+        active) sub=running ;;
+        activating) if [[ -f $AUTO ]]; then sub=auto-restart; else sub=start; fi ;;
+        failed) sub=failed ;;
+        *) sub=dead ;;
+      esac
+      printf 'SubState=%s\nNRestarts=%s\n' "$sub" "$(cat "$SHIM_STATE/nrestarts" 2>/dev/null || echo 0)"
     else
       printf 'Environment=%s\n' "$(cat "$SHIM_STATE/unit.env" 2>/dev/null)"
       printf 'EnvironmentFiles=%s\n' "$(cat "$SHIM_STATE/unit.envfiles" 2>/dev/null)"
     fi
     ;;
   is-active)
+    tick
     s=$(unit_state)
     echo "$s"
     [[ $s == active ]]
     ;;
   stop)
+    # dev.mjs's exit handler: `tailscale serve --https=<its web port> off`.
+    if [[ $(unit_state) == active ]]; then echo off >"$SHIM_STATE/serve"; fi
+    rm -f "$AUTO"
     echo inactive >"$SHIM_STATE/unit.state"
     if [[ -f $K/on-stop ]]; then bash "$K/on-stop"; fi
     ;;
-  start | restart) start ;;
-  kill) touch "$SHIM_STATE/killed" ;;
+  start | restart)
+    rm -f "$AUTO"
+    echo 0 >"$SHIM_STATE/nrestarts"
+    start
+    ;;
+  daemon-reload)
+    knob daemon-reload-fail && exit 1
+    reload_restart_setting >"$SHIM_STATE/restart.loaded.tmp"
+    mv "$SHIM_STATE/restart.loaded.tmp" "$SHIM_STATE/restart.loaded"
+    ;;
+  kill)
+    # As with KillMode=mixed on the T5 VM: the processes die, the command fails anyway.
+    touch "$SHIM_STATE/killed"
+    echo "Failed to send signal SIGKILL to auxiliary processes: Invalid argument" >&2
+    exit 1
+    ;;
   *) exit 1 ;;
 esac

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# T1 shim: read-only Serve status. Any other use is recorded as forbidden.
+# T1 shim: read-only Serve status, from the state the systemctl shim keeps. Any other use is
+# recorded as forbidden.
 source "$(dirname "$0")/_common"
 record "tailscale $*"
 case "$*" in
   "serve status --json")
-    port=5173
-    if knob serve-changed && [[ -e $SHIM_STATE/starts ]]; then port=5183; fi
-    echo "{\"Web\":{\"vm.example.ts.net:5173\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:$port\"}}}}}"
+    # "<https port> <loopback port>", or off; the unit starts with Serve on for 5173.
+    read -r key port < <(cat "$SHIM_STATE/serve" 2>/dev/null || echo "5173 5173")
+    if [[ $key == off ]]; then echo "{}"; exit 0; fi
+    echo "{\"TCP\":{\"$key\":{\"HTTPS\":true}},\"Web\":{\"vm.example.ts.net:$key\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:$port\"}}}}}"
     ;;
   "status --json") echo '{"Self":{"DNSName":"vm.example.ts.net."}}' ;;
   *)

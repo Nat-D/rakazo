@@ -308,8 +308,7 @@ main() {
   local due_target
   mapfile -t due_target < <(due_at "$target")
 
-  SERVE_BEFORE=$(serve_reading)
-  [[ $(unit_state) == active ]] && WAS_ACTIVE=1
+  record_serve_before
   stop_unit
   ensure_postgres
 
@@ -363,14 +362,15 @@ main() {
   restore_tracked_changes
 
   step "start"
-  start_unit
+  start_unit || die_port_taken
   local smoke_code=0
   smoke || smoke_code=$?
   sum "restarts   $STARTS (migration runs this rollback: $STARTS)"
   ((same)) || sum "next       update-vm.sh refuses $(g rev-parse --short=9 "$from") again until a later commit is merged (or --allow-rolled-back)"
   case $smoke_code in
     0) ;;
-    8) DOWN_REASON="the unit failed on the rollback target; ask Nat"; die 8 "the unit failed after the start" ;;
+    6) DOWN_REASON=$GUARD_REASON; die 6 "$SMOKE_FAILED" ;;
+    8) DOWN_REASON=${GUARD_REASON:-"the unit failed on the rollback target; ask Nat"}; die 8 "the unit failed after the start" ;;
     *) die 7 "the unit runs, but a check failed: $SMOKE_FAILED" ;;
   esac
   rm -f "$STATE/down-since"
