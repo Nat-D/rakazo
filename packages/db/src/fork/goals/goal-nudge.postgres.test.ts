@@ -304,13 +304,16 @@ describePostgres("fork goal nudges (PostgreSQL)", () => {
     });
   });
 
-  it("sends a new run after old nudge records are pruned", async () => {
+  it("nudges again, automatically, after old nudge records are pruned", async () => {
     await system(async () => {
       await prisma.forkGoalLink.deleteMany({ where: { itemId: ids.itemId } });
       const first = await autoSend();
       expect(first).not.toBeNull();
-      // The first run finishes without progress, and its record ages past the retention window.
-      await prisma.run.update({ where: { id: first!.runId }, data: { status: "completed" } });
+      // The first nudge run ends without progress, and its record ages past the retention window.
+      await prisma.run.update({
+        where: { id: first!.runId },
+        data: { status: "completed", completedAt: now },
+      });
       await prisma.forkGoalNudge.updateMany({
         where: { itemId: ids.itemId },
         data: { createdAt: hoursAgo(91 * 24) },
@@ -318,18 +321,7 @@ describePostgres("fork goal nudges (PostgreSQL)", () => {
       expect(await pruneGoalNudges(prisma, now)).toBeGreaterThanOrEqual(1);
       expect(await prisma.forkGoalNudge.count({ where: { itemId: ids.itemId } })).toBe(0);
 
-      const second = await sendGoalNudge(prisma, {
-        spaceId: ids.spaceId,
-        botId: ids.botId,
-        userId: ids.userId,
-        threadId,
-        itemId: ids.itemId,
-        kind: "manual",
-        actorUserId: ids.userId,
-        systemText: "Nudged by hand: test notice.",
-        prompt: `[Rakazo goal nudge] Scratchpad item ${ids.itemId} is open.`,
-        recheck: async () => true,
-      });
+      const second = await autoSend();
       expect(second).not.toBeNull();
       expect(second!.runId).not.toBe(first!.runId);
       const runs = await prisma.run.findMany({
