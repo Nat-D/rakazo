@@ -9,6 +9,8 @@ import { CallLayout } from "../components/call/CallLayout";
 import { IconTooltip } from "../components/IconTooltip";
 import { PageLoading } from "../components/PageLoading";
 import { lazyComponent } from "../lib/platform/preload-recovery";
+import { useDesktopWidth } from "./focus/focus-media";
+import { FOCUS_PATH, FocusSheetHost, openFocusSheet } from "./focus/focus-sheet";
 import { useFocusEnabledSnapshot, useGoalsSummary } from "./focus/focus-state";
 import type { RosterTileLayout } from "./focus/goal-badge";
 import { GoalBadge } from "./focus/goal-badge";
@@ -22,7 +24,7 @@ const FocusPage = lazyComponent(() =>
   import("./focus/FocusPage").then((module) => module.FocusPage),
 );
 
-export const FOCUS_PATH = "/app/focus";
+export { FOCUS_PATH, openFocusSheet } from "./focus/focus-sheet";
 
 /**
  * Renders a slot only inside the app's router and query client. Upstream renders some of these
@@ -36,7 +38,7 @@ function InApp({ children }: { children: ReactNode }) {
 
 /**
  * The Focus button beside Activity in the sidebar header, at every width and in the mini rail
- * (desktop and phone) too.
+ * (desktop and phone) too. From 768 px up it opens the board page; below, the board sheet.
  */
 export function ForkSidebarHeaderSlot({ mini = false }: { mini?: boolean }) {
   return (
@@ -49,21 +51,25 @@ export function ForkSidebarHeaderSlot({ mini = false }: { mini?: boolean }) {
 function FocusHeaderButton({ mini }: { mini: boolean }) {
   const { t } = useLingui();
   const navigate = useNavigate();
+  const desktop = useDesktopWidth();
   const { enabled } = useGoalsSummary();
   if (!enabled) return null;
   return (
-    <IconTooltip label={t`Focus`} side={mini ? "inline-end" : undefined}>
-      <Button
-        variant={mini ? "ghost" : "floating"}
-        size="icon"
-        aria-label={t`Focus`}
-        data-fork-focus-button
-        onClick={() => navigate(FOCUS_PATH)}
-        className={`app-no-drag ${mini ? "size-12 rounded-xl text-muted-foreground" : ""}`}
-      >
-        <Target className="size-4" strokeWidth={1.75} aria-hidden="true" />
-      </Button>
-    </IconTooltip>
+    <>
+      <FocusSheetHost />
+      <IconTooltip label={t`Focus`} side={mini ? "inline-end" : undefined}>
+        <Button
+          variant={mini ? "ghost" : "floating"}
+          size="icon"
+          aria-label={t`Focus`}
+          data-fork-focus-button
+          onClick={() => (desktop ? navigate(FOCUS_PATH) : openFocusSheet())}
+          className={`app-no-drag ${mini ? "size-12 rounded-xl text-muted-foreground" : ""}`}
+        >
+          <Target className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </IconTooltip>
+    </>
   );
 }
 

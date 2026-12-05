@@ -42,12 +42,15 @@ test("the badge sits on the rail avatar, opens the bot's goals, and leaves the t
   await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
 });
 
+/** The phone Focus sheet. */
+const focusSheet = (page: Page) => page.getByRole("dialog", { name: "Focus" });
+
 /** The header buttons that are on screen, so the drawer and the rail never count twice. */
 const shown = (page: Page, selector: string) => page.locator(`${selector}:visible`);
 
-// Nat's decision (5 Dec 2026): Focus behaves the same at every width, so the phone gets the header
-// button beside Activity, and the footer menu has no Focus entry.
-test("with the rail off the Focus button sits beside Activity in the drawer and opens the board", async ({
+// Nat's decisions (5 Dec 2026): the phone gets the header button beside Activity, and no footer
+// menu entry. Below 768 px it opens the board in a bottom sheet with bot chips.
+test("with the rail off the Focus button sits beside Activity in the drawer and opens the board sheet", async ({
   page,
 }, testInfo) => {
   const bots = await setUpBots(page, "phone-drawer");
@@ -96,12 +99,29 @@ test("with the rail off the Focus button sits beside Activity in the drawer and 
   // A fresh load, so closing the menu cannot take the drawer with it.
   await page.reload();
   await page.getByRole("button", { name: "Open navigation" }).click();
+  // Below 768 px the button opens the board in a sheet, with every bot, worst first.
   await focus.tap();
+  const sheet = focusSheet(page);
+  await expect(sheet).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
+  await expect(sheet.locator("[data-goal-row]")).toHaveCount(5);
+  await expect(sheet.locator("[data-goal-row]").first()).toHaveAttribute(
+    "data-goal-row",
+    "Answer the vendor question",
+  );
+  await expect(sheet.locator('[data-focus-bot-chip="all"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await captureScreenshot(page, testInfo, "fork-focus-phone-sheet");
+
+  await sheet.locator("[data-focus-open-board]").tap();
   await expect(page).toHaveURL(/\/app\/focus$/);
   await expect(page.getByRole("heading", { name: "Focus", exact: true })).toBeVisible();
+  await expect(sheet).toBeHidden();
 });
 
-test("with the rail on the Focus button sits in the rail like its neighbours and opens the board", async ({
+test("with the rail on the Focus button sits in the rail and its sheet closes, filters and navigates", async ({
   page,
 }, testInfo) => {
   const bots = await setUpBots(page, "phone-rail");
@@ -127,7 +147,54 @@ test("with the rail on the Focus button sits in the rail like its neighbours and
   expect(focusBox.x + focusBox.width).toBeLessThanOrEqual(railBox.x + railBox.width);
   await captureScreenshot(page, testInfo, "fork-focus-phone-rail-button");
 
+  const sheet = focusSheet(page);
+  // Escape, the overlay and a swipe down on the handle each close the sheet.
   await focus.tap();
-  await expect(page).toHaveURL(/\/app\/focus$/);
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+
+  await focus.tap();
+  await expect(sheet).toBeVisible();
+  await page.mouse.click(200, 20);
+  await expect(sheet).toBeHidden();
+
+  await focus.tap();
+  await expect(sheet).toBeVisible();
+  const handle = await box(sheet.locator("[data-focus-sheet-handle]"));
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 60, { steps: 4 });
+  await page.mouse.move(x, y + 160, { steps: 4 });
+  await page.mouse.up();
+  await expect(sheet).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
+
+  // A bot chip filters the sheet, and Open chat goes to that bot and closes it.
+  await focus.tap();
+  await sheet.locator(`[data-focus-bot-chip="${bots.research}"]`).tap();
+  await expect(sheet.locator("[data-goal-row]")).toHaveCount(1);
+  await expect(sheet.locator("[data-goal-row]")).toHaveAttribute(
+    "data-goal-row",
+    "Fix the flaky import test",
+  );
+  await expect(sheet.locator("[data-focus-open-board]")).toHaveAttribute(
+    "href",
+    `/app/focus?bot=${bots.research}`,
+  );
+  await sheet
+    .locator('[data-goal-row="Fix the flaky import test"]')
+    .getByRole("link", { name: "Open chat" })
+    .tap();
+  await expect(page).toHaveURL(new RegExp(`/app/${bots.research}$`));
+  await expect(sheet).toBeHidden();
+
+  // Open full board keeps the picked bot.
+  await focus.tap();
+  await sheet.locator(`[data-focus-bot-chip="${bots.research}"]`).tap();
+  await sheet.locator("[data-focus-open-board]").tap();
+  await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.research}$`));
   await expect(page.getByRole("heading", { name: "Focus", exact: true })).toBeVisible();
 });

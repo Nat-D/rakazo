@@ -50,6 +50,16 @@ export function GoalStatusChip({
   );
 }
 
+/** The status icon alone, for a control that names the status itself (the bot filter chips). */
+export function GoalStatusMark({ status, copy }: { status: GoalRowStatus; copy: GoalCopy }) {
+  const { icon: Icon, className } = STATUS_STYLE[status];
+  return (
+    <span data-goal-status-mark={status} title={copy.status[status]} className={className}>
+      <Icon className="size-3.5" strokeWidth={2} aria-hidden="true" />
+    </span>
+  );
+}
+
 function Chip({ children, href }: { children: ReactNode; href?: string | null }) {
   const className =
     "inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-label text-muted-foreground";

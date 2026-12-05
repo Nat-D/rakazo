@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { captureScreenshot, rpc } from "../../helpers/helpers";
 import {
@@ -12,6 +13,8 @@ import {
 
 // Fork only: the Focus board page and the desktop badge (docs/plans/focus-board.md, PR 2).
 test.use({ viewport: { width: 1400, height: 900 } });
+
+const chip = (page: Page, botId: string) => page.locator(`main [data-focus-bot-chip="${botId}"]`);
 
 test("the board lists goals worst first under their bots, with chips and pauses", async ({
   page,
@@ -98,8 +101,15 @@ test("the badge sits on the avatar in the list and the mini rail, and opens the 
   await badge(page, bots.research).click();
   await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.research}$`));
   await expect.poll(() => rowStatuses(page)).toEqual([["Fix the flaky import test", "stalled"]]);
-  await page.getByRole("button", { name: "Show all bots" }).click();
+  // The bot chips follow ?bot=, and All clears it.
+  await expect(chip(page, bots.research)).toHaveAttribute("aria-pressed", "true");
+  await chip(page, "all").click();
+  await expect(page).toHaveURL(/\/app\/focus$/);
   await expect(page.locator("main [data-goal-row]:visible")).toHaveCount(5);
+  await chip(page, bots.chief).click();
+  await expect(page).toHaveURL(new RegExp(`/app/focus\\?bot=${bots.chief}$`));
+  await expect(page.locator("main [data-goal-row]:visible")).toHaveCount(4);
+  await expect(chip(page, bots.chief)).toHaveAttribute("data-focus-bot-chip-status", "needs_you");
 });
 
 test.describe("at 768 px", () => {

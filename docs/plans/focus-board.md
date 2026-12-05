@@ -366,7 +366,7 @@ so upstream barrels (`packages/core/src/index.ts` and the others) stay untouched
 - **UI is slotted.** `apps/web/src/fork/fork-slots.tsx` exports a few components. Each renders `null`
   when the switch is off. Upstream renders each one once, where the fork UI belongs:
   - `ForkRosterTileBadge` (the roster tile badge slot);
-  - `ForkSidebarHeaderSlot` (the Focus button next to Activity);
+  - `ForkSidebarHeaderSlot` (the Focus button next to Activity, and the host of the phone Focus sheet);
   - `ForkPhoneMenuSlot` (formerly the phone footer menu entry; now renders nothing, see "Entry
     points");
   - `forkAppRailRoutes()` (the `/app/focus` route).
@@ -856,12 +856,32 @@ All of it lives in `apps/web/src/fork/` and reaches the shell through the slots 
 - **Entry points.**
   - A target icon button "Focus" from `ForkSidebarHeaderSlot`, next to Activity. It shows in the mini
     rail too, because it is a page, not a sidebar mode.
-  - **Phone entry point (Nat's decision, 5 Dec 2026): Focus behaves the same on small and large
-    screens.** The header button shows at every width, sized and placed like Activity beside it: in
-    the phone drawer header (rail off) and in the phone "Minimize bots" rail (rail on). The phone
-    footer menu has no Focus entry, as desktop has none. `ForkPhoneMenuSlot` stays exported and
-    rendered by upstream's one-line hook, but returns `null`, so the upstream file is unchanged.
-    (Revision 2 hid the button below `md` and listed Focus in the phone footer menu, next to Board.)
+  - **Phone entry point (Nat's decisions, 5 Dec 2026).**
+    - Focus behaves the same on small and large screens. The header button shows at every width,
+      sized and placed like Activity beside it: in the phone drawer header (rail off) and in the
+      phone "Minimize bots" rail (rail on). The phone footer menu has no Focus entry, as desktop has
+      none. `ForkPhoneMenuSlot` stays exported and rendered by upstream's one-line hook, but returns
+      `null`, so the upstream file is unchanged. (Revision 2 hid the button below `md` and listed
+      Focus in the phone footer menu, next to Board.)
+    - Below 768 px the button opens the board as a bottom sheet (`fork/focus/focus-sheet.tsx`,
+      like the goal badge's sheet: `side="bottom"`, `max-h-[80vh]`, scrollable, title "Focus")
+      instead of navigating. The sheet holds the board's rows for every bot, worst first, with the
+      same row actions, lazily loaded from `FocusPage.tsx` (`FocusSheetBoard`). An "Open full
+      board" link goes to `/app/focus`, keeping the picked bot. Anything in the sheet that
+      navigates (Open chat, a bot's name, Open full board) closes it, and Escape, the overlay and a
+      swipe down on its handle close it too. From 768 px up the button opens `/app/focus`, as
+      before. Deep links to `/app/focus` work at every width.
+    - `openFocusSheet(botId?)` (exported from `focus-sheet.tsx` and `fork-slots.tsx`) opens the
+      sheet on a bot from anywhere in the shell, such as a future "Goals" item in a bot's
+      press-and-hold menu. From 768 px up it opens `/app/focus?bot=<id>` instead. It does nothing
+      while no Focus button is mounted (switch off).
+    - The page has no "Open full board" link: the sheet is the phone's quick look, the page the
+      full one.
+  - **Bot filter chips (Nat, 5 Dec 2026).** The page and the sheet show a row of chips at the top:
+    "All", then one per bot with goals (avatar, name and its worst status mark), worst first. The
+    row scrolls sideways on a phone. Picking a chip filters to that bot. On the page it reads and
+    writes `?bot=<id>`, so deep links and the desktop badge keep working; it replaces the "Show
+    all bots" button. In the sheet the filter is the sheet's own state, set by `openFocusSheet`.
 - **Header:**
   - counts per status;
   - the auto-nudge switch and its pause menu;
@@ -1163,9 +1183,15 @@ touches and why, copied from the tables above.
   - tapping the badge opens the goal sheet;
   - tapping the tile still opens the chat;
   - with the rail off, the Focus button is in the drawer header beside Activity, the same size and
-    row, the header still fits, the footer menu has no Focus entry, and tapping it opens `/app/focus`;
-  - with the rail on, the Focus button is in the rail, sized and aligned like the toggle and Create,
-    and tapping it opens `/app/focus`.
+    row, the header still fits, and the footer menu has no Focus entry. Tapping it opens the sheet
+    (the URL stays), with every bot's goals worst first, and "Open full board" opens `/app/focus`;
+  - with the rail on, the Focus button is in the rail, sized and aligned like the toggle and
+    Create. Escape, the overlay and a swipe down on the handle each close the sheet. A bot chip
+    filters it, Open chat goes to that bot and closes it, and "Open full board" keeps the bot.
+- **`focus-board.spec.ts`** at desktop width: the button still opens the page, and the bot chips
+  follow and write `?bot=`.
+- **Unit (`focus-sheet.test.tsx`):** chip filtering and `?bot=` sync on the page, the sheet below
+  768 px, `openFocusSheet` with a bot preselected, and the page from 768 px up.
 - **`focus-switch-off.spec.ts`:** with the switch off, no Focus button (desktop or phone width), no
   badge, `/app/focus` is not routed.
 - **Existing specs stay green unchanged:** `phone-sidebar-rail.spec.ts`, `sidebar-mini-resize.spec.ts`
@@ -1272,8 +1298,8 @@ touches and why, copied from the tables above.
   - (a) **Recommended:** read-time fallback only, display and status only, never gating the nudge.
   - (b) A one-time backfill into `hubTaskIds`. That is a data write on the live database.
 - **D13. Where the board lives.**
-  - (a) **Recommended:** the page `/app/focus`, opened from the sidebar header at every width (Nat,
-    5 Dec 2026: no phone footer menu entry).
+  - (a) **Recommended:** the page `/app/focus`, opened from the sidebar header (Nat, 5 Dec 2026: no
+    phone footer menu entry; below 768 px the button opens the board in a bottom sheet).
   - (b) A sidebar mode like Activity. No new page, but cramped for the row actions.
 - **D14. Overlap with daily check-ins.**
   - (a) **Recommended:** leave the strategic check-in unchanged for now.

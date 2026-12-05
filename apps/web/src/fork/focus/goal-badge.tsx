@@ -5,7 +5,7 @@ import type { CSSProperties } from "react";
 import { Suspense, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
-import { useEventListener } from "../../lib/use-event-listener";
+import { useDesktopWidth } from "./focus-media";
 import { useBotGoalSummary } from "./focus-state";
 import { useGoalCopy } from "./goal-copy";
 
@@ -34,13 +34,6 @@ function cornerStyle({ centred, avatarSize, paddingTop }: RosterTileLayout): CSS
         insetInlineStart: 10 - OVERHANG,
         top: `calc(50% + ${avatarSize / 2 - MARK + OVERHANG}px)`,
       };
-}
-
-function useDesktopWidth(): boolean {
-  const [query] = useState(() => window.matchMedia("(min-width: 768px)"));
-  const [desktop, setDesktop] = useState(query.matches);
-  useEventListener(query, "change", (event) => setDesktop(event.matches));
-  return desktop;
 }
 
 /**
