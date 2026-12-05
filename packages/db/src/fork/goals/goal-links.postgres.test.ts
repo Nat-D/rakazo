@@ -1,3 +1,4 @@
+import type { ForkGoalLinkExportRecord } from "@rakazo/contracts/fork";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../database/client.js";
 import { createDb } from "../../database/client.js";
@@ -81,9 +82,9 @@ describePostgres("fork goal links (PostgreSQL)", () => {
         where: { itemId: `source-${suffix}` },
         data: { nudgePaused: true },
       });
-      const records = await Array.fromAsync(
-        exportForkGoalLinks(prisma, ids.spaceId, [`source-${suffix}`]),
-      );
+      const records: ForkGoalLinkExportRecord[] = [];
+      for await (const record of exportForkGoalLinks(prisma, ids.spaceId, [`source-${suffix}`]))
+        records.push(record);
       expect(records).toEqual([
         {
           type: "fork_goal_link",
