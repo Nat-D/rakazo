@@ -16,15 +16,45 @@ export const DEFAULT_STALL_MINUTES = 120;
 /** The run trigger a nudge starts (PR 4). Its own closing reply is not progress. */
 export const GOAL_NUDGE_TRIGGER = "goal_nudge";
 
-/** What the hub says about one task. Without hub status (PR 3) every task is `unknown`. */
+/** What the hub says about one task. Without hub status (PR 3 off) every task is `unknown`. */
 export type HubTaskStatus = {
   state: HubTaskState;
+  /** The hub's Needs-you list shows the task: Nat must act. `needs_input` alone does not mean
+   * that, because the owner bot may answer first (`waitingOn: "agent"`). */
   needsHuman: boolean;
-  willStartAt: Date | null;
+  needsHumanReason: "question" | "approval" | "blocked" | "stalled" | null;
+  waitingOn: "nat" | "agent" | null;
+  /** Its PR is open and the hub's gate passed. */
+  mergeDue: boolean;
+  /** The hub will start it by itself. */
+  willStart: boolean;
+  /** When it starts, only when the hub knows; never estimated. */
+  waitUntil: Date | null;
   runningSessions: number;
+  /** Review or test tasks of its gate that are running now. */
+  gateRunning: number;
   lastProgressAt: Date | null;
   url: string | null;
+  /** When the hub last confirmed this status (a read of the task, or a complete feed read). */
+  confirmedAt?: Date | null;
 };
+
+/**
+ * A cached status the hub has not confirmed for this long counts as unknown: while the hub is
+ * unreachable, a last-seen `running` or `willStart` must not keep a goal Moving or Waiting.
+ */
+export const HUB_STATUS_STALE_MS = 15 * 60_000;
+/** States a task does not leave by itself; their cache rows never go stale. */
+const SETTLED_HUB_STATES = new Set<HubTaskState>(["done", "cancelled", "unknown"]);
+
+/** Whether a cached status is too old to count at `now`. */
+export function hubStatusStale(task: HubTaskStatus, now: Date): boolean {
+  return (
+    !SETTLED_HUB_STATES.has(task.state) &&
+    !!task.confirmedAt &&
+    now.getTime() - task.confirmedAt.getTime() > HUB_STATUS_STALE_MS
+  );
+}
 
 /** The run a goal is attributed to: its `lastRunId`, or the nudge that started it. */
 export type GoalRun = {
@@ -69,14 +99,29 @@ export type GoalStatusResult = {
 const WAITING_RUN = new Set(["waiting_input", "waiting_takeover"]);
 const WORKING_RUN = new Set(["queued", "leased", "running"]);
 
-const UNKNOWN_HUB: HubTaskStatus = {
+export const UNKNOWN_HUB_TASK: HubTaskStatus = {
   state: "unknown",
   needsHuman: false,
-  willStartAt: null,
+  needsHumanReason: null,
+  waitingOn: null,
+  mergeDue: false,
+  willStart: false,
+  waitUntil: null,
   runningSessions: 0,
+  gateRunning: 0,
   lastProgressAt: null,
   url: null,
 };
+
+const hubStalled = (task: HubTaskStatus) => task.needsHumanReason === "stalled";
+
+/** The chip's extra word for a task, beside its state. */
+function hubFlag(task: HubTaskStatus): GoalHubTask["flag"] {
+  if (hubStalled(task)) return "stalled";
+  if (task.mergeDue) return "merge_due";
+  if (task.state === "needs_input" && task.waitingOn === "agent") return "waiting_on_agent";
+  return null;
+}
 
 const later = (a: Date, b: Date | null) => (b && b > a ? b : a);
 const iso = (date: Date) => date.toISOString();
@@ -89,10 +134,29 @@ const iso = (date: Date) => date.toISOString();
 export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult {
   const { item, run } = input;
   const found = hubTaskIdsOf(item, input.links);
-  const tasks = found.ids.map((id) => ({ id, ...(input.hubStatuses.get(id) ?? UNKNOWN_HUB) }));
+  const cached = found.ids.map((id) => {
+    const status = input.hubStatuses.get(id);
+    return { id, status, stale: !!status && hubStatusStale(status, now) };
+  });
+  const tasks = cached.map(({ id, status, stale }) => ({
+    id,
+    ...(status && !stale ? status : UNKNOWN_HUB_TASK),
+  }));
   // An id read from notes counts only when the hub knows it: a quoted example cannot change a goal.
   const counted = tasks.filter((task) => !found.fromNotes || task.state !== "unknown");
-  const hubTasks = tasks.map(({ id, state }) => ({ id, state, fromNotes: found.fromNotes }));
+  // Only structured links can say something will wake the bot (D6): a note is only a guess.
+  const linked = found.fromNotes ? [] : counted;
+  // A stale chip keeps its last-seen state, marked stale, so Nat sees what the hub said last.
+  const hubTasks = cached.map(({ id, status, stale }) => {
+    const shown = status ?? UNKNOWN_HUB_TASK;
+    return {
+      id,
+      state: shown.state,
+      fromNotes: found.fromNotes,
+      flag: stale ? null : hubFlag(shown),
+      ...(stale ? { stale: true } : {}),
+    };
+  });
 
   let lastProgressAt = item.updatedAt;
   if (run?.completedAt && run.trigger !== GOAL_NUDGE_TRIGGER)
@@ -120,12 +184,17 @@ export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult 
     hubTasks,
   });
 
-  const hubNeedsYou = counted.find((task) => task.needsHuman || task.state === "needs_input");
+  // The hub's own Needs-you list decides; a task it lists as stalled is a stall, not a wait on Nat.
+  const hubNeedsYou = counted.find((task) => task.needsHuman && !hubStalled(task));
   if (hubNeedsYou) return result("needs_you", { kind: "hub_needs_you", taskId: hubNeedsYou.id });
   if (run && WAITING_RUN.has(run.status)) return result("needs_you", { kind: "run_waiting" });
   if (run?.pendingAsk) return result("needs_you", { kind: "ask_pending" });
 
-  const hubRunning = counted.find((task) => task.runningSessions > 0 || task.state === "running");
+  const hubRunning = counted.find(
+    (task) =>
+      !hubStalled(task) &&
+      (task.runningSessions > 0 || task.state === "running" || task.gateRunning > 0),
+  );
   if (hubRunning) return result("moving", { kind: "hub_running", taskId: hubRunning.id });
   const retryAt = run?.status === "queued" && run.wakeAt && run.wakeAt > now ? run.wakeAt : null;
   if (run && WORKING_RUN.has(run.status) && !retryAt)
@@ -138,12 +207,11 @@ export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult 
         at: routine.nextRunAt,
         reason: { kind: "follow_up", at: iso(routine.nextRunAt) },
       });
-  for (const task of counted)
-    if (task.state === "queued" && task.willStartAt && task.willStartAt > now)
-      wakes.push({
-        at: task.willStartAt,
-        reason: { kind: "hub_queued", taskId: task.id, at: iso(task.willStartAt) },
-      });
+  for (const task of linked)
+    if (task.willStart && !hubStalled(task)) {
+      const at = task.waitUntil && task.waitUntil > now ? task.waitUntil : null;
+      wakes.push({ at, reason: { kind: "hub_queued", taskId: task.id, at: at && iso(at) } });
+    }
   if (retryAt) wakes.push({ at: retryAt, reason: { kind: "retry", at: iso(retryAt) } });
   if (run?.awaitingBot) wakes.push({ at: null, reason: { kind: "awaiting_bot" } });
   if (run?.cloudAgentFollowUp) wakes.push({ at: null, reason: { kind: "cloud_agent" } });
@@ -160,6 +228,8 @@ export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult 
   }
 
   if (item.status === "parked") return result("parked", { kind: "parked" });
+  const stalledOnHub = counted.find(hubStalled);
+  if (stalledOnHub) return result("stalled", { kind: "hub_stalled", taskId: stalledOnHub.id });
   return result("stalled", { kind: "nothing_scheduled" });
 }
 

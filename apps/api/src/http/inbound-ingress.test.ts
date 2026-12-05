@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { FORK_SESSIONLESS_ROUTES } from "../fork/fork-sessionless-routes.js"; // fork: focus board
 import { inboundOnly, isInboundDelivery } from "./inbound-ingress.js";
 import { INBOUND_DELIVERY_ROUTES, SESSIONLESS_ROUTES } from "./sessionless-routes.js";
 
@@ -11,8 +12,10 @@ describe("the inbound routes", () => {
 
   // A new webhook added to SESSIONLESS_ROUTES alone would stay unreachable through the ingress.
   it("include every sessionless route that takes a delivery", () => {
-    const deliveries = Object.keys(SESSIONLESS_ROUTES).filter((key) =>
-      /\/(webhook|github|inbound|events)(\/|$)/.test(key.split(" ")[1] ?? ""),
+    const deliveries = Object.keys(SESSIONLESS_ROUTES).filter(
+      (key) =>
+        /\/(webhook|github|inbound|events)(\/|$)/.test(key.split(" ")[1] ?? "") &&
+        !(key in FORK_SESSIONLESS_ROUTES), // fork: focus board (tailnet only, never public)
     );
     expect(deliveries.sort()).toEqual(Object.keys(INBOUND_DELIVERY_ROUTES).sort());
   });
