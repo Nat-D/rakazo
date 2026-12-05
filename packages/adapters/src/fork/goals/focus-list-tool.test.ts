@@ -244,3 +244,45 @@ describe("focus_list content", () => {
     expect(JSON.stringify(result)).not.toContain("Secret plan");
   });
 });
+
+describe("focus_list and the waiting-on-Nat mark (D21)", () => {
+  it("reports a marked goal as needs_you with the bot's reason and since when", async () => {
+    const { result } = await focusList({
+      bots,
+      items: [
+        item("a", "dev", { waitingOnNat: { reason: "plan PR #31", minutesAgo: 360 } }),
+        item("b", "dev"),
+      ],
+    });
+    const [marked, plain] = result.goals as (Result["goals"][number] & {
+      reason?: unknown;
+      waitingOnNat?: { reason: string; since: string };
+    })[];
+    expect(marked).toMatchObject({
+      itemId: "a",
+      status: "needs_you",
+      reason: { kind: "waiting_on_nat" },
+      waitingOnNat: { reason: "plan PR #31", since: expect.any(String) },
+    });
+    const waited = Date.now() - Date.parse(marked!.waitingOnNat!.since);
+    expect(Math.round(waited / 60_000)).toBe(360);
+    expect(plain).not.toHaveProperty("waitingOnNat");
+    expect(result.counts?.needs_you).toBe(1);
+  });
+
+  it("reports the mark on a parked goal too, which stays parked", async () => {
+    const { result } = await focusList(
+      {
+        bots,
+        items: [
+          item("a", "dev", { parked: true, waitingOnNat: { reason: "budget", minutesAgo: 5 } }),
+        ],
+      },
+      { includeParked: true },
+    );
+    expect(result.goals[0]).toMatchObject({
+      status: "parked",
+      waitingOnNat: { reason: "budget" },
+    });
+  });
+});

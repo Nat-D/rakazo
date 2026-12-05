@@ -38,6 +38,18 @@ These controls show only to the bot's owner, since the nudge run is theirs.
   in progress or a question waiting are never nudged.
 - Nudge history is kept 90 days. Each sent nudge is also in the audit log as `goal.nudge`.
 
+## Waiting on Nat (D21)
+
+With `FORK_FOCUS_BOARD=on`, `scratchpad_add` and `scratchpad_update` take an optional `waitingOnNat`
+reason (at most 120 characters): a bot sets it when an open item cannot move until Nat decides, and
+clears it with an empty string. The goal then shows Needs you with the reason and how long it has
+waited, counts toward the Needs you total and the bot's badge, and is never nudged. After 3 days the
+reason is muted with "Check this is still true"; it never turns Stalled by itself. The bot's owner
+can press "Not waiting on me" on the row: it clears the mark and posts a system row in the bot's
+chat that quotes the reason, without starting a run, and is in the audit log as
+`goal.waiting_on_nat_cleared`. A parked item keeps its mark but stays Parked. `focus_list` reports
+the mark (reason and since) on each goal that has one.
+
 ## Bot read tool
 
 With `FORK_FOCUS_BOARD=on`, bots get one read-only tool, `focus_list`, that lists the goals of every

@@ -48,6 +48,8 @@ export type NudgeGoalInput = {
   nudgeOff: "unknown_hub_ids" | null;
   nudgePaused: boolean;
   hubHold: "needs_you" | "will_start" | null;
+  /** The bot marked the goal as waiting on Nat's decision (D21). */
+  waitingOnNat?: boolean;
   /** When automatic nudges gave up on the goal; kept after the records it was counted from age out. */
   gaveUpAt: Date | null;
 };
@@ -280,14 +282,15 @@ export function decideAutoNudge(input: AutoNudgeInput, now: Date): AutoNudgeDeci
 
 export type ManualNudgeInput = {
   bot: Pick<NudgeBotInput, "enabled" | "unavailable" | "busy" | "pendingAsk">;
-  goal: Pick<NudgeGoalInput, "itemId" | "itemStatus" | "hubHold">;
+  goal: Pick<NudgeGoalInput, "itemId" | "itemStatus" | "hubHold" | "waitingOnNat">;
   records: readonly GoalNudgeRecordInput[];
 };
 
 /**
  * Why Nat cannot nudge this goal by hand now, or null when he can. A manual nudge ignores the
  * threshold, the backoff, a give-up and every pause (a pause stops Rakazo, not Nat), but never
- * lands on a busy bot, a pending question, or a goal a hub task holds.
+ * lands on a busy bot, a pending question, a goal a hub task holds, or one the bot marked as
+ * waiting on Nat (D21: Nat clears the mark instead).
  */
 export function manualNudgeBlock(input: ManualNudgeInput, now: Date): ManualNudgeBlock | null {
   const { bot, goal } = input;
@@ -295,6 +298,7 @@ export function manualNudgeBlock(input: ManualNudgeInput, now: Date): ManualNudg
   if (goal.itemStatus !== "open") return "parked";
   if (bot.busy || bot.pendingAsk) return "busy";
   if (goal.hubHold) return "hub_holds";
+  if (goal.waitingOnNat) return "waiting_on_nat";
   const recent = input.records.some(
     (record) =>
       record.itemId === goal.itemId &&

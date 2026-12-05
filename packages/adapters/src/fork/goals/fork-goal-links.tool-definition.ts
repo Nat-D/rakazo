@@ -3,6 +3,7 @@ import {
   MAX_HUB_TASK_IDS,
   MAX_OFFICE_TASK_ID_LENGTH,
   MAX_OFFICE_TASK_URL_LENGTH,
+  MAX_WAITING_ON_NAT_LENGTH,
 } from "@rakazo/core/fork";
 
 const hubTaskIdList = (description: string) => ({
@@ -27,6 +28,15 @@ const officeTaskId = (description: string) => ({
 const OFFICE_TASK =
   "Connext Office task id, when the item comes from one. Read that task for the full requirement before working.";
 
+const waitingOnNat = (description: string) => ({
+  type: "string",
+  maxLength: MAX_WAITING_ON_NAT_LENGTH,
+  description,
+});
+
+const WAITING_ON_NAT =
+  "Set when the item cannot move until Nat, your owner, decides something: a short reason saying what you need from Nat. The item stays open and shows Nat it needs them; it is never nudged. Use status parked instead when the work is on hold (not now).";
+
 /** Link parameters the fork adds to the upstream scratchpad tools, by tool name. */
 export const GOAL_LINK_TOOL_PROPERTIES: Record<string, Record<string, unknown>> = {
   scratchpad_add: {
@@ -35,6 +45,7 @@ export const GOAL_LINK_TOOL_PROPERTIES: Record<string, Record<string, unknown>> 
     ),
     officeTaskId: officeTaskId(OFFICE_TASK),
     officeTaskUrl: officeTaskUrl("https link to that office task."),
+    waitingOnNat: waitingOnNat(WAITING_ON_NAT),
   },
   scratchpad_update: {
     hubTaskIds: hubTaskIdList(
@@ -43,6 +54,9 @@ export const GOAL_LINK_TOOL_PROPERTIES: Record<string, Record<string, unknown>> 
     removeHubTaskIds: hubTaskIdList("Hub task ids to unlink."),
     officeTaskId: officeTaskId(`${OFFICE_TASK} An empty string clears it.`),
     officeTaskUrl: officeTaskUrl("https link to that office task. An empty string clears it."),
+    waitingOnNat: waitingOnNat(
+      `${WAITING_ON_NAT} Replaces the reason; an empty string clears it once Nat has decided.`,
+    ),
   },
 };
 

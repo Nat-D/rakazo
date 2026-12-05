@@ -43,6 +43,9 @@ function visibleLinks(links: GoalLinks | undefined): Partial<GoalLinks> | undefi
     ...(links.hubTaskIds.length ? { hubTaskIds: links.hubTaskIds } : {}),
     ...(links.officeTaskId ? { officeTaskId: links.officeTaskId } : {}),
     ...(links.officeTaskUrl ? { officeTaskUrl: links.officeTaskUrl } : {}),
+    ...(links.waitingOnNat
+      ? { waitingOnNat: links.waitingOnNat, waitingOnNatSince: links.waitingOnNatSince }
+      : {}),
   };
   return Object.keys(shown).length ? shown : undefined;
 }

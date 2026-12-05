@@ -52,6 +52,8 @@ type StoredLink = {
   officeTaskUrl: string | null;
   nudgePaused: boolean;
   nudgeGaveUpAt: Date | null;
+  waitingOnNat: string | null;
+  waitingOnNatSince: Date | null;
   lastRunId: string | null;
 };
 
@@ -130,6 +132,8 @@ export async function readGoalStatuses(
       officeTaskUrl: true,
       nudgePaused: true,
       nudgeGaveUpAt: true,
+      waitingOnNat: true,
+      waitingOnNatSince: true,
       lastRunId: true,
     },
   });
@@ -258,6 +262,13 @@ export async function readGoalStatuses(
   return { goals, botIds, bots: named, ownerOf, activeRuns, goalRunIds, hubStatuses };
 }
 
+function waitingOnNatOf(link: StoredLink | undefined): GoalRow["waitingOnNat"] {
+  if (!link?.waitingOnNat) return null;
+  // Both columns are always written together; the fallback only satisfies the type.
+  const since = link.waitingOnNatSince ?? new Date(0);
+  return { reason: link.waitingOnNat, since: since.toISOString() };
+}
+
 /** The board's rows, and the bots they cover (`goals.list` leaves the bots out of its output). */
 export type GoalBoard = GoalsListOutput & { bots: GoalBoardBot[] };
 
@@ -321,6 +332,7 @@ export async function readGoalBoard(
       })),
       officeTaskId: link?.officeTaskId ?? null,
       officeTaskUrl: link?.officeTaskUrl ?? null,
+      waitingOnNat: waitingOnNatOf(link),
     }),
   );
   goals.sort(compareGoals);

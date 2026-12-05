@@ -60,6 +60,8 @@ export function useGoalCopy() {
           return t`Waiting for your answer`;
         case "ask_pending":
           return t`Question waiting for you`;
+        case "waiting_on_nat":
+          return t`Waiting on Nat`;
         case "hub_running":
           return t`${reason.taskId} running`;
         case "run_active":
@@ -91,6 +93,19 @@ export function useGoalCopy() {
       working_no_goal: t`Working, no goal linked`,
     } satisfies Record<BotGoalRow["reason"], string>,
     lastProgress: (relative: string) => t`Last progress ${relative}`,
+    waitingOnNat: {
+      label: t`Waiting on Nat`,
+      /** How long a mark has waited, short: "45 min", "6 h", "4 d". */
+      age: (minutes: number) =>
+        minutes < 60
+          ? t`${minutes} min`
+          : minutes < 48 * 60
+            ? t`${Math.floor(minutes / 60)} h`
+            : t`${Math.floor(minutes / (24 * 60))} d`,
+      checkStillTrue: t`Check this is still true`,
+      clear: t`Not waiting on me`,
+      cleared: t`Marked not waiting on you`,
+    },
     nudgeOff: t`Nudge off: unknown hub ids`,
     nudgePaused: t`Auto-nudge paused`,
     pauseNudge: t`Pause auto-nudge for this goal`,
@@ -104,6 +119,7 @@ export function useGoalCopy() {
       blocked: {
         busy: t`The bot is working or waiting for you`,
         hub_holds: t`A hub task holds this goal`,
+        waiting_on_nat: t`Waiting on you. Clear that first`,
         too_soon: t`Just nudged`,
         parked: t`Parked goals are not nudged`,
         unavailable: t`This bot cannot be nudged now`,

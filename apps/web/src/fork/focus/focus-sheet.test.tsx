@@ -6,10 +6,16 @@ import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const rpcMock = vi.hoisted(() => ({
-  goals: { summary: vi.fn(), list: vi.fn(), setNudgePaused: vi.fn(), nudgeSettings: vi.fn() },
+  goals: {
+    summary: vi.fn(),
+    list: vi.fn(),
+    setNudgePaused: vi.fn(),
+    nudgeSettings: vi.fn(),
+    clearWaitingOnNat: vi.fn(),
+  },
   bots: { list: vi.fn() },
 }));
 vi.mock("../../lib/query/rpc", () => ({
@@ -57,6 +63,7 @@ function goal(itemId: string, botId: string, status: string) {
     hubTasks: [],
     officeTaskId: null,
     officeTaskUrl: null,
+    waitingOnNat: null as { reason: string; since: string } | null,
   };
 }
 const bot = (id: string, name: string) => ({ id, name, color: "blue", avatarSet: null });
@@ -291,4 +298,59 @@ it("shows a finished goal (D20) as Finished? Close it, never counted as Stalled"
   expect(count("moving")).toBe("Moving1");
   expect(chip("chief")?.getAttribute("data-focus-bot-chip-status")).toBe("finished");
   expect(chip("chief")?.getAttribute("aria-label")).toBe("Chief, Finished? Close it");
+});
+
+describe("a goal the bot marked as waiting on Nat (D21)", () => {
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const marked = (since: string) => ({
+    ...goal("Ship the plan", "chief", "needs_you"),
+    reason: { kind: "waiting_on_nat" },
+    nudge: { autoInRow: 0, last: null, hold: null, manual: "waiting_on_nat" },
+    waitingOnNat: { reason: "plan PR #31", since },
+  });
+  const row = () => document.querySelector('[data-goal-row="Ship the plan"]');
+  const reason = () => document.querySelector("[data-goal-waiting-on-nat]");
+
+  it("shows Needs you with the reason and how long it has waited", async () => {
+    rpcMock.goals.list.mockResolvedValue({ goals: [marked(hoursAgo(6))], botRows: [] });
+    await render("/app/focus", <FocusPage />);
+    expect(row()?.getAttribute("data-goal-status")).toBe("needs_you");
+    expect(reason()?.textContent).toBe("Waiting on Nat: plan PR #31");
+    expect(document.querySelector("[data-goal-waiting-age]")?.textContent).toBe("6 h");
+    expect(reason()?.hasAttribute("data-goal-waiting-check")).toBe(false);
+    expect(document.querySelector("[data-goal-waiting-stale]")).toBeNull();
+    expect(document.querySelector('[data-focus-count="needs_you"]')?.textContent).toBe(
+      "Needs you1",
+    );
+  });
+
+  it("mutes the reason after 3 days and asks to check it, still Needs you", async () => {
+    rpcMock.goals.list.mockResolvedValue({ goals: [marked(hoursAgo(73))], botRows: [] });
+    await render("/app/focus", <FocusPage />);
+    expect(row()?.getAttribute("data-goal-status")).toBe("needs_you");
+    expect(reason()?.hasAttribute("data-goal-waiting-check")).toBe(true);
+    expect(reason()?.className).toContain("text-faint-foreground");
+    expect(document.querySelector("[data-goal-waiting-age]")?.textContent).toBe("3 d");
+    expect(document.querySelector("[data-goal-waiting-stale]")?.textContent).toBe(
+      "Check this is still true",
+    );
+  });
+
+  it("clears the mark with Not waiting on me", async () => {
+    rpcMock.goals.list.mockResolvedValue({ goals: [marked(hoursAgo(6))], botRows: [] });
+    rpcMock.goals.clearWaitingOnNat.mockReset().mockResolvedValue({ ok: true });
+    await render("/app/focus", <FocusPage />);
+    await click(
+      document.querySelector<HTMLButtonElement>('[data-goal-clear-waiting="Ship the plan"]'),
+    );
+    expect(rpcMock.goals.clearWaitingOnNat).toHaveBeenCalledWith({ itemId: "Ship the plan" });
+  });
+
+  it("offers Not waiting on me only on rows the mark makes Needs you", async () => {
+    const pending = { ...marked(hoursAgo(1)), reason: { kind: "ask_pending" } };
+    rpcMock.goals.list.mockResolvedValue({ goals: [pending], botRows: [] });
+    await render("/app/focus", <FocusPage />);
+    expect(document.querySelector("[data-goal-clear-waiting]")).toBeNull();
+    expect(row()?.textContent).toContain("Question waiting for you");
+  });
 });

@@ -126,7 +126,9 @@ export async function lastOwnerMessageAt(
 /** What the nudge policy needs of one computed goal. */
 export function nudgeGoalInput(
   item: { id: string; status: "open" | "parked" },
-  link: { nudgePaused: boolean; nudgeGaveUpAt: Date | null } | undefined,
+  link:
+    | { nudgePaused: boolean; nudgeGaveUpAt: Date | null; waitingOnNat?: string | null }
+    | undefined,
   goal: GoalStatusResult,
 ): NudgeGoalInput {
   return {
@@ -140,6 +142,7 @@ export function nudgeGoalInput(
     nudgeOff: goal.nudgeOff,
     nudgePaused: link?.nudgePaused ?? false,
     hubHold: goal.hubHold,
+    waitingOnNat: item.status === "open" && !!link?.waitingOnNat,
     gaveUpAt: link?.nudgeGaveUpAt ?? null,
   };
 }

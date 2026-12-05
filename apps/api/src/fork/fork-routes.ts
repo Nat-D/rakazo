@@ -1,6 +1,7 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import {
   afterGoalsWritten,
+  clearWaitingOnNatByHand,
   goalsChanged,
   nudgeGoalByHand,
   readSpaceGoalBoard,
@@ -138,6 +139,19 @@ export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env
         if (!saved) throw new GoalNotFoundError();
         goalsChanged(deps.events, context.actor.spaceId);
         await scheduleGoalNudgeChecks(deps.jobs, [saved.botId]);
+        return { ok: true as const };
+      }),
+      clearWaitingOnNat: authed.goals.clearWaitingOnNat.handler(async ({ context, input }) => {
+        if (!enabled()) throw new FocusBoardOffError();
+        const cleared = await clearWaitingOnNatByHand(
+          { prisma: deps.prisma, jobs: deps.jobs, events: deps.events, env },
+          {
+            spaceId: context.actor.spaceId,
+            itemId: input.itemId,
+            actorUserId: context.actor.userId,
+          },
+        );
+        if (!cleared) throw new GoalNotFoundError();
         return { ok: true as const };
       }),
       nudge: authed.goals.nudge.handler(async ({ context, input }) => {
