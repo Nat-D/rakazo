@@ -27,6 +27,14 @@ describe("fork housekeeping", () => {
     expect(createForkHubPushReader(deps, ENV)).toBeNull();
   });
 
+  it("adds the nudge sweep with the switch on, even without the hub", () => {
+    const jobs = { enqueue: async () => undefined };
+    expect(createForkHousekeeping({ ...deps, jobs }, { FORK_FOCUS_BOARD: "on" })).toBeTypeOf(
+      "function",
+    );
+    expect(createForkHousekeeping({ ...deps, jobs }, {})).toBeUndefined();
+  });
+
   it("adds the hub poll once the switch and the hub are set", () => {
     expect(createForkHousekeeping(deps, ENV)).toBeTypeOf("function");
   });

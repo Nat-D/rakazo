@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { FORK_RUN_TRIGGERS } from "../fork/goals/goal-nudge-trigger.js"; // fork: focus board
 import { Id, IsoDate, RunStatus } from "../ids.js";
 
 /** The computer provider refused a request at its own rate limit; the run tells the user to wait. */
@@ -49,6 +50,7 @@ export const RUN_TRIGGERS = [
   "tickets",
   "helper",
   "helper_result",
+  ...FORK_RUN_TRIGGERS, // fork: focus board
 ] as const;
 export const RunTriggerSchema = z.enum(RUN_TRIGGERS);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;

@@ -27,6 +27,7 @@ import { useAppRail } from "../../pages/shell/app-rail";
 import { useGoalClock } from "./focus-state";
 import type { GoalCopy } from "./goal-copy";
 import { useGoalCopy } from "./goal-copy";
+import { BotNudgeMenu, NudgeHeaderControls } from "./goal-nudge-controls";
 import { BotGoalRowView, GoalRowView, GoalStatusChip } from "./goal-rows";
 
 type Shown = GoalRow & { shown: GoalRowStatus };
@@ -122,6 +123,7 @@ export function FocusPage() {
             </li>
           ))}
         </ul>
+        <NudgeHeaderControls copy={copy} now={now} />
         <Toggle
           size="sm"
           className="app-no-drag"
@@ -162,16 +164,23 @@ export function FocusPage() {
               const bot = botOf(group.botId);
               return (
                 <section key={group.botId} data-focus-bot={group.botId}>
-                  {grouped && bot ? (
-                    <h2 className="mb-2 flex items-center gap-2 text-body-sm font-medium text-muted-foreground">
-                      <BotAvatar
-                        avatarSet={bot.avatarSet}
-                        color={bot.color}
-                        identity={bot.id}
-                        size={20}
-                      />
-                      <span dir="auto">{bot.name}</span>
-                    </h2>
+                  {bot ? (
+                    <div className="mb-2 flex items-center justify-end gap-2">
+                      {grouped ? (
+                        <h2 className="flex min-w-0 flex-1 items-center gap-2 text-body-sm font-medium text-muted-foreground">
+                          <BotAvatar
+                            avatarSet={bot.avatarSet}
+                            color={bot.color}
+                            identity={bot.id}
+                            size={20}
+                          />
+                          <span dir="auto" className="truncate">
+                            {bot.name}
+                          </span>
+                        </h2>
+                      ) : null}
+                      <BotNudgeMenu botId={bot.id} copy={copy} />
+                    </div>
                   ) : null}
                   <GoalList group={group} now={now} copy={copy} />
                 </section>
@@ -238,5 +247,12 @@ export function BotGoalList({ botId }: { botId: string }) {
     .filter((goal) => goal.itemStatus === "open")
     .map((goal): Shown => ({ ...goal, shown: goalStatusAt(goal, now) }))
     .sort((a, b) => compareGoals({ ...a, status: a.shown }, { ...b, status: b.shown }));
-  return <GoalList group={{ botId, goals, botRow: board.data.botRows[0] }} now={now} copy={copy} />;
+  return (
+    <div className="space-y-2">
+      <div className="flex justify-end px-4">
+        <BotNudgeMenu botId={botId} copy={copy} />
+      </div>
+      <GoalList group={{ botId, goals, botRow: board.data.botRows[0] }} now={now} copy={copy} />
+    </div>
+  );
 }

@@ -42,6 +42,21 @@ describe("forkWrapMemoryRoutes", () => {
     expect(handler).toHaveBeenCalledOnce();
     expect(events.publishSpaceChange).toHaveBeenCalledWith("s", "goals");
   });
+
+  it("moves the item's bot's nudge check after a scratchpad write", async () => {
+    const { routes, handler } = memoryRoutes();
+    handler.mockResolvedValueOnce({ botId: "b" } as never);
+    const jobs = { enqueue: vi.fn(async () => undefined) };
+    const wrapped = forkWrapMemoryRoutes(routes, { deps: { jobs } }, ON);
+    await call(wrapped.scratchpad.update, undefined, { context: { actor: { spaceId: "s" } } });
+    expect(jobs.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "fork.goal-nudge-check",
+        payload: { botId: "b" },
+        replaceKey: "fork.goal-nudge-check:b",
+      }),
+    );
+  });
 });
 
 describe("forkRoutes", () => {
@@ -60,7 +75,24 @@ describe("forkRoutes", () => {
     await expect(
       call(routes.goals.setNudgePaused, { itemId: "i", paused: true }, { context: { actor } }),
     ).rejects.toThrow("Not found");
+    await expect(call(routes.goals.nudge, { itemId: "i" }, { context: { actor } })).rejects.toThrow(
+      "Not found",
+    );
+    await expect(
+      call(routes.goals.nudgeSettings, undefined, { context: { actor } }),
+    ).rejects.toThrow("Not found");
     expect(prisma.bot.findMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses to nudge an item outside the caller's Space", async () => {
+    const scoped = {
+      deps: { prisma: { scratchpadItem: { findFirst: vi.fn(async () => null) } }, jobs: {} },
+      authed,
+    } as unknown as Pick<RouterContext, "deps" | "authed">;
+    const routes = forkRoutes(scoped, ON);
+    await expect(call(routes.goals.nudge, { itemId: "i" }, { context: { actor } })).rejects.toThrow(
+      "Goal not found",
+    );
   });
 
   it("reads the board of the caller's Space with the switch on", async () => {
@@ -114,6 +146,9 @@ describe("forkRoutes", () => {
         routine: none,
         forkHubTaskStatus: { findMany: hubRows },
         forkHubObserverState: { findUnique: async () => null },
+        forkGoalUserSettings: { findUnique: async () => null },
+        forkGoalNudge: none,
+        message: { findFirst: async () => null },
       };
       const routes = forkRoutes(
         { deps: { prisma: db }, authed } as unknown as Pick<RouterContext, "deps" | "authed">,

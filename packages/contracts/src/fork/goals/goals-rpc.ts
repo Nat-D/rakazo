@@ -1,6 +1,7 @@
 import { oc } from "@orpc/contract";
 import * as z from "zod";
 import { Id, IsoDate } from "../../ids.js";
+import { GoalNudgeStateSchema, goalNudgeRpc } from "./goal-nudges.js";
 
 /** A goal's status, worst first (docs/plans/focus-board.md, "2. Goal status read model"). */
 export const GOAL_STATUSES = ["needs_you", "stalled", "waiting", "moving"] as const;
@@ -77,6 +78,7 @@ export const GoalRowSchema = z.object({
   /** Structured hub ids that the hub does not know switch automatic nudges off. */
   nudgeOff: z.enum(["unknown_hub_ids"]).nullable(),
   nudgePaused: z.boolean(),
+  nudge: GoalNudgeStateSchema,
   hubTasks: z.array(GoalHubTaskSchema),
   officeTaskId: z.string().nullable(),
   officeTaskUrl: z.string().nullable(),
@@ -121,5 +123,6 @@ export const forkRpc = {
     setNudgePaused: oc
       .input(z.object({ itemId: Id, paused: z.boolean() }))
       .output(z.object({ ok: z.literal(true) })),
+    ...goalNudgeRpc,
   },
 };

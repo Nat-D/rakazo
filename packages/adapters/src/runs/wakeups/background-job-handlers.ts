@@ -43,6 +43,7 @@ import {
   expireComputerControl,
   scheduleComputerControlExpiry,
 } from "../../computers/screens/computer-control.js";
+import { checkGoalNudges } from "../../fork/goals/goal-nudge.js"; // fork: focus board
 import { retryConnectionCleanup } from "../../integrations/connection-cleanup.js";
 import type { ConnectorRegistry } from "../../integrations/connector-registry.js";
 import { pollMediaVideo } from "../../media/media-video-poll.js";
@@ -354,6 +355,7 @@ export function createBackgroundJobHandlers(deps: {
         await deps.events.publishSpaceChange?.(spaceId, "runs");
       }
     }),
+    "fork.goal-nudge-check": ({ botId }) => checkGoalNudges(deps, botId), // fork: focus board
     "computer.update": spaceWork(updatedComputer, async ({ updateId }) => {
       await performComputerUpdate(deps, updateId);
     }),

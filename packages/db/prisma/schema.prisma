@@ -3613,4 +3613,50 @@ model ForkHubObserverState {
 
   @@map("fork_hub_observer_state")
 }
+
+/// One nudge sent to a bot about a goal, or a state change the board shows (part 4). Ids only.
+model ForkGoalNudge {
+  id           String    @id @default(cuid())
+  spaceId      String
+  botId        String
+  itemId       String
+  /// The bot's owner, whose daily cap counts it.
+  userId       String
+  /// `auto` or `manual`.
+  kind         String
+  /// `sent`, `gave_up` or `skipped_limit`.
+  outcome      String
+  runId        String?
+  messageId    String?
+  /// Who pressed Nudge; manual only.
+  actorUserId  String?
+  stalledSince DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([itemId, createdAt])
+  @@index([botId, createdAt])
+  @@index([userId, createdAt])
+  @@map("fork_goal_nudges")
+}
+
+/// A bot's own auto-nudge setting (per-bot pause). No row means on.
+model ForkGoalBotSettings {
+  botId     String   @id
+  spaceId   String
+  autoNudge Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@map("fork_goal_bot_settings")
+}
+
+/// A person's auto-nudge settings: the switch (off until turned on), a pause and the threshold.
+model ForkGoalUserSettings {
+  userId           String    @id
+  autoNudge        Boolean   @default(false)
+  nudgePausedUntil DateTime?
+  stallMinutes     Int       @default(120)
+  updatedAt        DateTime  @updatedAt
+
+  @@map("fork_goal_user_settings")
+}
 // ---- end fork: focus board ----

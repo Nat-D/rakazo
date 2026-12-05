@@ -23,13 +23,15 @@ test("the board lists goals worst first under their bots, with chips and pauses"
   await expect(page).toHaveURL(/\/app\/focus$/);
   await expect(page.getByRole("heading", { name: "Focus", exact: true })).toBeVisible();
 
-  await expect.poll(() => rowStatuses(page)).toEqual([
-    ["Answer the vendor question", "needs_you"],
-    ["Ship the billing export", "stalled"],
-    ["Draft the weekly report", "waiting"],
-    ["Refactor the parser", "moving"],
-    ["Fix the flaky import test", "stalled"],
-  ]);
+  await expect
+    .poll(() => rowStatuses(page))
+    .toEqual([
+      ["Answer the vendor question", "needs_you"],
+      ["Ship the billing export", "stalled"],
+      ["Draft the weekly report", "waiting"],
+      ["Refactor the parser", "moving"],
+      ["Fix the flaky import test", "stalled"],
+    ]);
   await expect(page.locator(`[data-focus-bot="${bots.research}"] h2`)).toHaveText("Research");
   await expect(page.locator(`[data-bot-goal-row="${bots.research}"]`)).toContainText(
     "Working, no goal linked",

@@ -1,5 +1,6 @@
 import { LifecycleEmailKind } from "@rakazo/contracts";
 import { z } from "zod";
+import { FORK_JOB_PAYLOAD_SCHEMAS } from "./fork/fork-background-jobs.js"; // fork: focus board
 import type {
   BackgroundJob,
   BackgroundJobAttempt,
@@ -17,6 +18,7 @@ import type {
 export const MESSAGING_INBOUND_SETTLE_MAX_ATTACHMENTS = 20;
 
 const payloadSchemas = {
+  ...FORK_JOB_PAYLOAD_SCHEMAS, // fork: focus board
   "page.revise": z.object({ requestId: z.string().min(1) }),
   "page.app-unused": z.object({ appId: z.string().min(1) }),
   "run.continue": z.object({ runId: z.string().min(1) }),

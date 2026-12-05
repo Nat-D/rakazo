@@ -62,6 +62,7 @@ function goal(
     nudgeAt: null,
     nudgeOff: null,
     nudgePaused: false,
+    nudge: { autoInRow: 0, last: null, hold: null, manual: null },
     hubTasks: [],
     officeTaskId: null,
     officeTaskUrl: null,
@@ -144,6 +145,15 @@ export async function mockGoals(page: Page, bots: FocusBots) {
       stallMinutes: 120,
     });
   });
+  await page.route("**/rpc/goals/nudgeSettings", (route) =>
+    fulfill(route, {
+      autoNudge: false,
+      pausedUntil: null,
+      stallMinutes: 120,
+      capUntil: null,
+      pausedBotIds: [],
+    }),
+  );
   await page.route("**/rpc/goals/setNudgePaused", (route) => {
     pauses.push((route.request().postDataJSON() as { json: unknown }).json);
     return fulfill(route, { ok: true });
