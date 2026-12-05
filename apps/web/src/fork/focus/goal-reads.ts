@@ -2,4 +2,6 @@
 export const FORK_GOAL_READS = [
   ["goals", "list"],
   ["goals", "summary"],
+  ["goals", "nudgeSettings"],
+  ["goals", "nudgeHistory"],
 ] as const;

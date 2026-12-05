@@ -14,6 +14,7 @@ import type {
   ToolQuestionAnswer,
   VoiceAccountErrorCode,
 } from "@rakazo/contracts";
+import type { ForkBackgroundJobPayloads } from "./fork/fork-background-jobs.js"; // fork: focus board
 
 export interface AdapterContext {
   operationId: string;
@@ -1092,7 +1093,8 @@ export interface VoiceTranscribeRequest {
   signal?: AbortSignal;
 }
 
-export interface BackgroundJobPayloads {
+// fork: focus board (fork job payloads, see packages/adapter-kit/src/fork/fork-background-jobs.ts)
+export interface BackgroundJobPayloads extends ForkBackgroundJobPayloads {
   "run.continue": { runId: string };
   "page.revise": { requestId: string };
   /** Removes an installed page app whose token was never used: its install never finished. */

@@ -3,10 +3,13 @@ import { useLingui } from "@lingui/react/macro";
 import type {
   BotGoalRow,
   GoalHubTask,
+  GoalNudgeKind,
+  GoalNudgeOutcome,
   GoalReason,
   GoalRowStatus,
   GoalStatus,
   HubTaskState,
+  ManualNudgeBlock,
 } from "@rakazo/contracts/fork";
 
 /** The Focus board's words, kept apart from upstream copy. */
@@ -92,6 +95,55 @@ export function useGoalCopy() {
     fromNotes: t`from notes`,
     officeTask: t`Office task`,
     openChat: t`Open chat`,
+    nudge: {
+      button: t`Nudge`,
+      sent: t`Nudge sent`,
+      blocked: {
+        busy: t`The bot is working or waiting for you`,
+        hub_holds: t`A hub task holds this goal`,
+        too_soon: t`Just nudged`,
+        parked: t`Parked goals are not nudged`,
+        unavailable: t`This bot cannot be nudged now`,
+      } satisfies Record<ManualNudgeBlock, string>,
+      last: (kind: GoalNudgeKind, relative: string, inRow: number, max: number) =>
+        kind === "manual"
+          ? t`Nudged by hand ${relative}`
+          : t`Nudged ${relative}, ${inRow} of ${max}`,
+      gaveUp: t`Gave up nudging`,
+      hubHolds: t`No nudge: a hub task holds this goal`,
+      botPaused: t`Auto-nudge paused for this bot`,
+      history: t`Nudge history`,
+      noHistory: t`No nudges yet`,
+      record: {
+        auto: {
+          sent: t`Auto-nudge`,
+          gave_up: t`Gave up nudging`,
+          skipped_limit: t`Daily limit reached`,
+        },
+        manual: {
+          sent: t`Nudged by hand`,
+          gave_up: t`Gave up nudging`,
+          skipped_limit: t`Daily limit reached`,
+        },
+      } satisfies Record<GoalNudgeKind, Record<GoalNudgeOutcome, string>>,
+      autoNudge: t`Auto-nudge`,
+      pauseMenu: t`Pause auto-nudge`,
+      pauseHour: t`For 1 hour`,
+      pauseMorning: t`Until tomorrow 8:00`,
+      pauseForever: t`Until I resume`,
+      resume: t`Resume auto-nudge`,
+      pausedUntil: (iso: string) => t`Paused until ${time(iso)}`,
+      pausedForever: t`Paused`,
+      threshold: t`Nudge after`,
+      capReached: (iso: string) => t`Daily nudge limit reached until ${time(iso)}`,
+      pauseBot: t`Pause auto-nudge for this bot`,
+      resumeBot: t`Resume auto-nudge for this bot`,
+      botMenu: t`Bot options`,
+      minutes: (minutes: number) =>
+        minutes < 60
+          ? t`${minutes} min`
+          : t`${plural(minutes / 60, { one: "# hour", other: "# hours" })}`,
+    },
     badge(worst: GoalStatus, count: number): string {
       return worst === "needs_you"
         ? t`${plural(count, { one: "# goal needs you", other: "# goals need you" })}. Show goals`

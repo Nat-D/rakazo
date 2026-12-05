@@ -7,14 +7,13 @@ import type {
   GoalStatus,
   HubTaskState,
 } from "@rakazo/contracts/fork";
-import { GOAL_STATUSES } from "@rakazo/contracts/fork";
+import { GOAL_NUDGE_TRIGGER, GOAL_STATUSES } from "@rakazo/contracts/fork";
 import { hubTaskIdsOf } from "./goal-links.js";
+
+export { GOAL_NUDGE_TRIGGER };
 
 /** Default stall threshold before a goal is due for an automatic nudge (D1). */
 export const DEFAULT_STALL_MINUTES = 120;
-
-/** The run trigger a nudge starts (PR 4). Its own closing reply is not progress. */
-export const GOAL_NUDGE_TRIGGER = "goal_nudge";
 
 /** What the hub says about one task. Without hub status (PR 3 off) every task is `unknown`. */
 export type HubTaskStatus = {
@@ -62,6 +61,8 @@ export type GoalRun = {
   trigger: string;
   wakeAt: Date | null;
   completedAt: Date | null;
+  /** When it was queued; a nudge run's own item writes fall between this and its end. */
+  createdAt?: Date;
   /** It posted an `ask` block still pending (not answered, expired or dismissed). */
   pendingAsk: boolean;
   /** Another bot it messaged has not returned an outcome yet. */
@@ -93,6 +94,18 @@ export type GoalStatusResult = {
   lapsesAt: Date | null;
   nudgeAt: Date | null;
   nudgeOff: "unknown_hub_ids" | null;
+  /**
+   * Progress that resets the automatic nudges in a row: `lastProgressAt` without the goal's own
+   * nudge run touching the item, so a bot that only rewrites its notes after a nudge is not
+   * counted as moving.
+   */
+  progressAt: Date;
+  /**
+   * A linked hub task the goal waits on, whatever the status says: the hub lists it for Nat
+   * (`needsHuman`, or `waitingOn: "nat"`), or will start it by itself. Such a goal is never
+   * nudged.
+   */
+  hubHold: "needs_you" | "will_start" | null;
   hubTasks: Omit<GoalHubTask, "url">[];
 };
 
@@ -162,6 +175,22 @@ export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult 
   if (run?.completedAt && run.trigger !== GOAL_NUDGE_TRIGGER)
     lastProgressAt = later(lastProgressAt, run.completedAt);
   for (const task of counted) lastProgressAt = later(lastProgressAt, task.lastProgressAt);
+  const nudgeWroteItem =
+    run?.trigger === GOAL_NUDGE_TRIGGER &&
+    !!run.createdAt &&
+    item.updatedAt >= run.createdAt &&
+    (!run.completedAt || item.updatedAt <= run.completedAt);
+  let progressAt = nudgeWroteItem ? new Date(0) : item.updatedAt;
+  for (const task of counted) progressAt = later(progressAt, task.lastProgressAt);
+  if (run?.completedAt && run.trigger !== GOAL_NUDGE_TRIGGER)
+    progressAt = later(progressAt, run.completedAt);
+  const hubHold = counted.some(
+    (task) => !hubStalled(task) && (task.needsHuman || task.waitingOn === "nat"),
+  )
+    ? ("needs_you" as const)
+    : linked.some((task) => task.willStart && !hubStalled(task))
+      ? ("will_start" as const)
+      : null;
 
   const nudgeOff =
     !found.fromNotes && tasks.length > 0 && tasks.every((task) => task.state === "unknown")
@@ -181,6 +210,8 @@ export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult 
     ...wake,
     nudgeAt: status === "stalled" || status === "waiting" ? nudgeAt : null,
     nudgeOff,
+    progressAt,
+    hubHold,
     hubTasks,
   });
 

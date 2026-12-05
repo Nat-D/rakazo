@@ -295,7 +295,7 @@ describePostgres("fork goal read model (PostgreSQL)", () => {
           itemId: `parked-${suffix}`,
           paused: true,
         }),
-      ).toBe(true);
+      ).toEqual({ botId: expect.any(String) });
       expect(
         await prisma.forkGoalLink.findUnique({ where: { itemId: `parked-${suffix}` } }),
       ).toMatchObject({ nudgePaused: true, hubTaskIds: [], lastRunId: null });
@@ -305,7 +305,7 @@ describePostgres("fork goal read model (PostgreSQL)", () => {
           itemId: `stalled-${suffix}`,
           paused: true,
         }),
-      ).toBe(false);
+      ).toBeNull();
     });
   });
 });

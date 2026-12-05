@@ -12,7 +12,7 @@ import {
   saveHubFeedCursor,
   saveHubTaskStatuses,
 } from "@rakazo/db/fork";
-import { getLogger } from "@rakazo/logging";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import { goalsChanged } from "./goal-signals.js";
 import type { HubObserverClient } from "./hub-observer-client.js";
 import { HubObserverError } from "./hub-observer-client.js";
@@ -22,9 +22,14 @@ import { HubObserverError } from "./hub-observer-client.js";
  * only signal; every status comes from a read of the hub. Nothing here starts a run.
  */
 
+/** Schedules the nudge checks of the bots with goals in these Spaces (part 4). */
+export type NudgeCheckScheduler = (spaceIds: ReadonlySet<string>) => Promise<void>;
+
 export type HubSyncDeps = {
   prisma: PrismaClient;
   events?: Pick<ThreadEvents, "publishSpaceChange">;
+  /** Absent where nothing can schedule a job (the checks then wait for the safety sweep). */
+  nudgeChecks?: NudgeCheckScheduler;
   client: HubObserverClient;
   config: HubObserverConfig;
   now?: () => Date;
@@ -50,15 +55,19 @@ export type UnknownMisses = Map<string, number>;
 
 /**
  * Part 4 hook: after hub status changed in these Spaces, the nudge checks of their bots are
- * rescheduled. Nothing to do until nudges exist.
+ * rescheduled, so a goal whose hub task stopped running is checked at its new time and one the
+ * hub now holds (waiting on Nat, or starting by itself) is not nudged.
  */
-export async function afterHubStatusChanged(_spaceIds: ReadonlySet<string>): Promise<void> {
-  // fork: focus board part 4 reschedules nudge checks here.
+export async function afterHubStatusChanged(
+  deps: Pick<HubSyncDeps, "nudgeChecks">,
+  spaceIds: ReadonlySet<string>,
+): Promise<void> {
+  if (deps.nudgeChecks) await bestEffort("fork.goal_nudge_reschedule", deps.nudgeChecks(spaceIds));
 }
 
 /** Caches these tasks for the Spaces that link them, then signals the Spaces that changed. */
 export async function applyHubTasks(
-  deps: Pick<HubSyncDeps, "prisma" | "events" | "config" | "now">,
+  deps: Pick<HubSyncDeps, "prisma" | "events" | "config" | "now" | "nudgeChecks">,
   tasks: readonly HubObserverTask[],
   spacesOf: ReadonlyMap<string, ReadonlySet<string>>,
 ): Promise<Set<string>> {
@@ -71,7 +80,7 @@ export async function applyHubTasks(
   );
   const changed = await saveHubTaskStatuses(deps.prisma, writes, deps.now?.() ?? new Date());
   for (const spaceId of changed) goalsChanged(deps.events, spaceId);
-  if (changed.size) await afterHubStatusChanged(changed);
+  if (changed.size) await afterHubStatusChanged(deps, changed);
   return changed;
 }
 

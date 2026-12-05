@@ -1,3 +1,4 @@
+import type { JobPublisher } from "@rakazo/adapter-kit";
 import type { HubPushReader } from "@rakazo/adapters/fork";
 import { createForkHubPushReader } from "@rakazo/adapters/fork";
 import { HubTaskChangedEventSchema } from "@rakazo/contracts/fork";
@@ -13,7 +14,8 @@ import {
  * The hub's push (H4), docs/plans/focus-board.md "3. Hub status ingest". It is served by the
  * app's own listener only: it is not an inbound delivery route, so the public inbound listener
  * answers it with a 404, and no public ingress is needed. A push only signals: the task is read
- * again from the hub, and nothing here starts a run.
+ * again from the hub, and nothing here starts a run. A status change only moves the affected
+ * bots' nudge checks (part 4), whose own gates decide later whether to nudge.
  */
 export const HUB_EVENTS_PATH = "/api/v1/integrations/hub/events";
 export const HUB_EVENT_MAX_BODY_BYTES = 16 * 1024;
@@ -22,7 +24,12 @@ const SEEN_TTL_MS = 2 * WEBHOOK_SIGNATURE_TOLERANCE_SECONDS * 1000;
 const MAX_SEEN = 10_000;
 
 type Env = Readonly<Record<string, string | undefined>>;
-type Deps = { prisma: PrismaClient; events?: Pick<ThreadEvents, "publishSpaceChange"> };
+type Deps = {
+  prisma: PrismaClient;
+  events?: Pick<ThreadEvents, "publishSpaceChange">;
+  /** Used only to move nudge checks; see `createForkHubPushReader`. */
+  jobs?: Pick<JobPublisher, "enqueue">;
+};
 
 function seenDeliveries(now: () => number) {
   const seen = new Map<string, number>();
@@ -103,16 +110,16 @@ type SpaceChanges = Pick<ThreadEvents, "publishSpaceChange">;
 
 /**
  * The hook `mountWebhookHttpRoutes` calls: it mounts the route on the same app, beside the Lead
- * webhooks. Only the Space-change signal is passed on, never the deps' ability to send a message,
- * so this route cannot start a run.
+ * webhooks. Only the Space-change signal and the job queue (to move nudge checks) are passed on,
+ * never the deps' ability to send a message, so this route cannot start a run.
  */
 export function forkMountHubEvents(
   app: Hono,
-  deps: { prisma: PrismaClient; events: object },
+  deps: { prisma: PrismaClient; events: object; jobs?: Pick<JobPublisher, "enqueue"> },
   env: Env = process.env,
 ): void {
   const publish = (deps.events as Partial<SpaceChanges>).publishSpaceChange;
   const events: SpaceChanges | undefined =
     typeof publish === "function" ? { publishSpaceChange: publish.bind(deps.events) } : undefined;
-  app.route("/", forkHubEventRoutes({ prisma: deps.prisma, events }, env));
+  app.route("/", forkHubEventRoutes({ prisma: deps.prisma, events, jobs: deps.jobs }, env));
 }

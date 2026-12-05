@@ -1,16 +1,33 @@
+import type { JobPublisher } from "@rakazo/adapter-kit";
 import type { HubObserverConfig } from "@rakazo/core/fork";
-import { readHubObserverConfig } from "@rakazo/core/fork";
+import { forkFocusBoardEnabled, readHubObserverConfig } from "@rakazo/core/fork";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
-import { runAsSystem } from "@rakazo/db";
-import { getLogger } from "@rakazo/logging";
+import { createRetentionPruner, runAsSystem } from "@rakazo/db";
+import { pruneGoalNudges } from "@rakazo/db/fork";
+import { bestEffort, getLogger } from "@rakazo/logging";
+import { createGoalNudgeReconciler, rescheduleGoalNudgesInSpaces } from "./goals/goal-nudge.js";
 import type { HubObserverClient } from "./goals/hub-observer-client.js";
 import { createHubObserverClient } from "./goals/hub-observer-client.js";
 import type { HubPushReader } from "./goals/hub-push.js";
 import { createHubPushReader } from "./goals/hub-push.js";
+import type { NudgeCheckScheduler } from "./goals/hub-status-sync.js";
 import { createHubStatusReconciler } from "./goals/hub-status-sync.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
-type Deps = { prisma: PrismaClient; events?: Pick<ThreadEvents, "publishSpaceChange"> };
+type Deps = {
+  prisma: PrismaClient;
+  events?: Partial<Pick<ThreadEvents, "publishSpaceChange" | "notify">>;
+  /** Without jobs (a test, a tool), nudges are neither swept nor rescheduled. */
+  jobs?: Pick<JobPublisher, "enqueue">;
+  billingEnabled?: boolean;
+};
+
+/** Hub status moved in these Spaces: their bots' nudge checks are scheduled again (part 4). */
+function nudgeChecksFor(deps: Deps, env: Env): NudgeCheckScheduler | undefined {
+  const { jobs } = deps;
+  if (!jobs) return undefined;
+  return (spaceIds) => rescheduleGoalNudgesInSpaces({ prisma: deps.prisma, jobs, env }, spaceIds);
+}
 
 // One client per process and configuration, so the push reader and the poll spend one budget.
 const clients = new Map<string, HubObserverClient>();
@@ -39,21 +56,41 @@ export function hubObserverClientFor(config: HubObserverConfig): HubObserverClie
 }
 
 /**
- * The fork's housekeeping entry for the job reconciler: the hub status poll. Undefined (nothing
- * added) unless the Focus board is on and the hub observer is configured.
+ * The fork's housekeeping entry for the job reconciler: the hub status poll (part 3), and the
+ * nudge safety sweep and nudge history retention (part 4). Undefined (nothing added) while the
+ * Focus board is off. Each step gates its own interval, so a slow one never holds back another.
  */
 export function createForkHousekeeping(
   deps: Deps,
   env: Env = process.env,
 ): (() => Promise<void>) | undefined {
+  if (!forkFocusBoardEnabled(env)) return undefined;
+  const steps: [string, () => Promise<void>][] = [];
   const config = hubObserverConfigFrom(env);
-  if (!config) return undefined;
-  const reconcile = createHubStatusReconciler({
-    ...deps,
-    config,
-    client: hubObserverClientFor(config),
-  });
-  return () => runAsSystem("fork hub status poll", reconcile);
+  if (config) {
+    const reconcile = createHubStatusReconciler({
+      ...deps,
+      config,
+      client: hubObserverClientFor(config),
+      nudgeChecks: nudgeChecksFor(deps, env),
+    });
+    steps.push(["fork hub status poll", reconcile]);
+  }
+  if (deps.jobs) {
+    steps.push([
+      "fork goal nudge sweep",
+      createGoalNudgeReconciler({ ...deps, jobs: deps.jobs, env }),
+    ]);
+    steps.push([
+      "fork goal nudge retention",
+      createRetentionPruner("fork_goal_nudges", (at) => pruneGoalNudges(deps.prisma, at)),
+    ]);
+  }
+  if (!steps.length) return undefined;
+  return () =>
+    runAsSystem("fork housekeeping", async () => {
+      await Promise.all(steps.map(([label, step]) => bestEffort(label, step())));
+    });
 }
 
 /** The push reader for the hub events route, or null when push is off (no webhook secret). */
@@ -64,7 +101,12 @@ export function createForkHubPushReader(
   const config = hubObserverConfigFrom(env);
   if (!config?.webhookSecret) return null;
   return {
-    reader: createHubPushReader({ ...deps, config, client: hubObserverClientFor(config) }),
+    reader: createHubPushReader({
+      ...deps,
+      config,
+      client: hubObserverClientFor(config),
+      nudgeChecks: nudgeChecksFor(deps, env),
+    }),
     secret: config.webhookSecret,
   };
 }

@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const rpcMock = vi.hoisted(() => ({
-  goals: { summary: vi.fn(), list: vi.fn(), setNudgePaused: vi.fn() },
+  goals: { summary: vi.fn(), list: vi.fn(), setNudgePaused: vi.fn(), nudgeSettings: vi.fn() },
   bots: { list: vi.fn() },
 }));
 vi.mock("../../lib/query/rpc", () => ({
@@ -52,6 +52,8 @@ function goal(itemId: string, botId: string, status: string) {
     nudgeAt: null,
     nudgeOff: null,
     nudgePaused: false,
+    nudge: { autoInRow: 0, last: null, hold: null, manual: null },
+    canNudge: true,
     hubTasks: [],
     officeTaskId: null,
     officeTaskUrl: null,
@@ -70,6 +72,13 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setWidth(false);
   rpcMock.goals.summary.mockReset().mockResolvedValue({ enabled: true, bots: [] });
+  rpcMock.goals.nudgeSettings.mockReset().mockResolvedValue({
+    autoNudge: false,
+    pausedUntil: null,
+    stallMinutes: 120,
+    capUntil: null,
+    pausedBotIds: [],
+  });
   const goals = [goal("Ship it", "chief", "moving"), goal("Fix the test", "research", "stalled")];
   rpcMock.goals.list.mockReset().mockImplementation(async (input?: { botId?: string }) => ({
     goals: goals.filter((row) => !input?.botId || row.botId === input.botId),
