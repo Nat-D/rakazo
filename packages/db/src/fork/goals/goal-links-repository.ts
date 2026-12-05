@@ -17,6 +17,8 @@ const linkFields = {
   hubTaskIds: true,
   officeTaskId: true,
   officeTaskUrl: true,
+  waitingOnNat: true,
+  waitingOnNatSince: true,
   nudgePaused: true,
   lastRunId: true,
 } as const;

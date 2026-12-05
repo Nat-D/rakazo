@@ -420,6 +420,12 @@ describe("manualNudgeBlock", () => {
     );
   });
 
+  it("refuses a goal the bot marked as waiting on Nat, who clears the mark instead (D21)", () => {
+    expect(manualNudgeBlock(manual({ goal: goal({ waitingOnNat: true }) }), NOW)).toBe(
+      "waiting_on_nat",
+    );
+  });
+
   it("refuses with the switch off or the bot unavailable", () => {
     expect(manualNudgeBlock(manual({ bot: bot({ enabled: false }) }), NOW)).toBe("unavailable");
     expect(manualNudgeBlock(manual({ bot: bot({ unavailable: true }) }), NOW)).toBe("unavailable");

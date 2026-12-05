@@ -21,6 +21,8 @@ export type BoardItem = {
   ageMinutes?: number;
   notes?: string;
   parked?: boolean;
+  /** The bot's waiting-on-Nat mark (D21), set this many minutes ago. */
+  waitingOnNat?: { reason: string; minutesAgo: number };
   /** Linked hub tasks and what the hub says of each. */
   hub?: {
     id: string;
@@ -72,14 +74,18 @@ export function fakeBoardDb(fixture: { bots: BoardBot[]; items: BoardItem[]; run
     updatedAt: new Date(now - (item.ageMinutes ?? 1) * 60_000),
   }));
   const links = fixture.items
-    .filter((item) => item.hub?.length)
+    .filter((item) => item.hub?.length || item.waitingOnNat)
     .map((item) => ({
       itemId: item.id,
       spaceId: item.spaceId,
       botId: item.botId,
-      hubTaskIds: item.hub!.map((task) => task.id),
+      hubTaskIds: (item.hub ?? []).map((task) => task.id),
       officeTaskId: null,
       officeTaskUrl: null,
+      waitingOnNat: item.waitingOnNat?.reason ?? null,
+      waitingOnNatSince: item.waitingOnNat
+        ? new Date(now - item.waitingOnNat.minutesAgo * 60_000)
+        : null,
       nudgePaused: false,
       nudgeGaveUpAt: null,
       lastRunId: null,

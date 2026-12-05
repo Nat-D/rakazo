@@ -5,6 +5,7 @@ import {
   normalizeHubTaskIds,
   normalizeOfficeTaskId,
   normalizeOfficeTaskUrl,
+  normalizeWaitingOnNat,
   parseGoalLinkArgs,
 } from "./goal-links.js";
 
@@ -68,17 +69,102 @@ describe("parseGoalLinkArgs", () => {
 });
 
 describe("applyGoalLinkChange", () => {
-  const current = { hubTaskIds: ["T-1", "T-2"], officeTaskId: "OT-1", officeTaskUrl: null };
+  const current = {
+    hubTaskIds: ["T-1", "T-2"],
+    officeTaskId: "OT-1",
+    officeTaskUrl: null,
+    waitingOnNat: null,
+    waitingOnNatSince: null,
+  };
 
   it("adds hub ids to the stored ones, then removes, and keeps untouched office fields", () => {
     expect(
       applyGoalLinkChange(current, { hubTaskIds: ["T-3", "T-1"], removeHubTaskIds: ["T-2"] }),
-    ).toEqual({ value: { hubTaskIds: ["T-1", "T-3"], officeTaskId: "OT-1", officeTaskUrl: null } });
+    ).toEqual({
+      value: {
+        hubTaskIds: ["T-1", "T-3"],
+        officeTaskId: "OT-1",
+        officeTaskUrl: null,
+        waitingOnNat: null,
+        waitingOnNatSince: null,
+      },
+    });
   });
 
   it("refuses a change that would link more than 20 hub tasks", () => {
     const full = { ...current, hubTaskIds: Array.from({ length: 20 }, (_, i) => `T-${i + 1}`) };
     expect(applyGoalLinkChange(full, { hubTaskIds: ["T-99"] })).toHaveProperty("error");
+  });
+});
+
+describe("waitingOnNat (D21)", () => {
+  const set = new Date("2026-12-05T08:00:00Z");
+  const later = new Date("2026-12-05T12:00:00Z");
+  const marked = {
+    hubTaskIds: [],
+    officeTaskId: null,
+    officeTaskUrl: null,
+    waitingOnNat: "plan PR #31",
+    waitingOnNatSince: set,
+  };
+  const value = (result: ReturnType<typeof applyGoalLinkChange>) =>
+    "value" in result ? result.value : result;
+
+  it("trims the reason, clears it on an empty string and refuses a long or control-character one", () => {
+    expect(normalizeWaitingOnNat("  plan PR #31 ")).toEqual({ value: "plan PR #31" });
+    expect(normalizeWaitingOnNat("   ")).toEqual({ value: null });
+    expect(normalizeWaitingOnNat("x".repeat(120))).toEqual({ value: "x".repeat(120) });
+    expect(normalizeWaitingOnNat("x".repeat(121))).toHaveProperty("error");
+    expect(normalizeWaitingOnNat("a\nb")).toHaveProperty("error");
+    expect(normalizeWaitingOnNat(true)).toHaveProperty("error");
+  });
+
+  it("is a link field of both tools, so a call may set only it", () => {
+    expect(parseGoalLinkArgs({ title: "t", waitingOnNat: " pick a plan " }, "add")).toEqual({
+      change: { waitingOnNat: "pick a plan" },
+      rest: { title: "t" },
+    });
+    expect(parseGoalLinkArgs({ itemId: "i1", waitingOnNat: "" }, "update")).toEqual({
+      change: { waitingOnNat: null },
+      rest: { itemId: "i1" },
+    });
+    expect(
+      parseGoalLinkArgs({ itemId: "i1", waitingOnNat: "x".repeat(121) }, "update"),
+    ).toHaveProperty("error");
+  });
+
+  it("sets the reason with its time", () => {
+    expect(value(applyGoalLinkChange(null, { waitingOnNat: "plan PR #31" }, set))).toMatchObject({
+      waitingOnNat: "plan PR #31",
+      waitingOnNatSince: set,
+    });
+  });
+
+  it("replaces a changed reason and restarts its time", () => {
+    expect(
+      value(applyGoalLinkChange(marked, { waitingOnNat: "merge PR #31" }, later)),
+    ).toMatchObject({ waitingOnNat: "merge PR #31", waitingOnNatSince: later });
+  });
+
+  it("keeps the time when the same reason is set again", () => {
+    expect(
+      value(applyGoalLinkChange(marked, { waitingOnNat: "plan PR #31" }, later)),
+    ).toMatchObject({ waitingOnNat: "plan PR #31", waitingOnNatSince: set });
+  });
+
+  it("clears the reason and its time together", () => {
+    expect(value(applyGoalLinkChange(marked, { waitingOnNat: null }, later))).toMatchObject({
+      waitingOnNat: null,
+      waitingOnNatSince: null,
+    });
+  });
+
+  it("leaves the reason and its time alone when the call omits it", () => {
+    expect(value(applyGoalLinkChange(marked, { hubTaskIds: ["T-5"] }, later))).toMatchObject({
+      hubTaskIds: ["T-5"],
+      waitingOnNat: "plan PR #31",
+      waitingOnNatSince: set,
+    });
   });
 });
 

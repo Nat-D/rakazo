@@ -3,6 +3,8 @@
 export const MAX_HUB_TASK_IDS = 20;
 export const MAX_OFFICE_TASK_ID_LENGTH = 100;
 export const MAX_OFFICE_TASK_URL_LENGTH = 2_000;
+/** A bot's short reason it waits on Nat's decision (D21). */
+export const MAX_WAITING_ON_NAT_LENGTH = 120;
 
 const HUB_TASK_ID = /^T-\d{1,7}$/;
 /** Ids written in free text before the structured field existed; short ones are too ambiguous. */
@@ -14,6 +16,10 @@ export type GoalLinks = {
   hubTaskIds: string[];
   officeTaskId: string | null;
   officeTaskUrl: string | null;
+  /** The bot waits on Nat's decision for this reason (D21); null when it does not. */
+  waitingOnNat: string | null;
+  /** When the reason was set or last changed; null with it. */
+  waitingOnNatSince: Date | null;
 };
 
 /** A tool call's link fields, validated. Absent fields leave the stored value alone. */
@@ -24,6 +30,7 @@ export type GoalLinkChange = {
   /** null clears the stored value. */
   officeTaskId?: string | null;
   officeTaskUrl?: string | null;
+  waitingOnNat?: string | null;
 };
 
 export const GOAL_LINK_ARG_NAMES = [
@@ -31,6 +38,7 @@ export const GOAL_LINK_ARG_NAMES = [
   "removeHubTaskIds",
   "officeTaskId",
   "officeTaskUrl",
+  "waitingOnNat",
 ] as const;
 
 type Result<T> = { value: T } | { error: string };
@@ -76,6 +84,18 @@ export function normalizeOfficeTaskUrl(value: unknown): Result<string | null> {
   return { value: text };
 }
 
+/** An empty string means "clear" (null). */
+export function normalizeWaitingOnNat(value: unknown): Result<string | null> {
+  const invalid = {
+    error: `waitingOnNat must be at most ${MAX_WAITING_ON_NAT_LENGTH} printable characters.`,
+  };
+  if (typeof value !== "string") return invalid;
+  const reason = value.trim();
+  if (!reason) return { value: null };
+  if (reason.length > MAX_WAITING_ON_NAT_LENGTH || CONTROL_CHARACTERS.test(reason)) return invalid;
+  return { value: reason };
+}
+
 /**
  * Splits a scratchpad tool call's link fields from the rest of its arguments and validates them.
  * `add` takes no removals: there is nothing to remove from a new item.
@@ -84,7 +104,7 @@ export function parseGoalLinkArgs(
   args: Record<string, unknown>,
   mode: "add" | "update",
 ): { change: GoalLinkChange; rest: Record<string, unknown> } | { error: string } {
-  const { hubTaskIds, removeHubTaskIds, officeTaskId, officeTaskUrl, ...rest } = args;
+  const { hubTaskIds, removeHubTaskIds, officeTaskId, officeTaskUrl, waitingOnNat, ...rest } = args;
   const change: GoalLinkChange = {};
   if (hubTaskIds !== undefined) {
     const ids = normalizeHubTaskIds(hubTaskIds);
@@ -107,6 +127,11 @@ export function parseGoalLinkArgs(
     if ("error" in url) return url;
     change.officeTaskUrl = url.value;
   }
+  if (waitingOnNat !== undefined) {
+    const reason = normalizeWaitingOnNat(waitingOnNat);
+    if ("error" in reason) return reason;
+    change.waitingOnNat = reason.value;
+  }
   return { change, rest };
 }
 
@@ -114,10 +139,14 @@ export function goalLinkChangeIsEmpty(change: GoalLinkChange): boolean {
   return Object.keys(change).length === 0;
 }
 
-/** The links after a change: hub ids are added, then removals applied; office fields replace. */
+/**
+ * The links after a change: hub ids are added, then removals applied; office fields and the
+ * waiting reason replace. The reason's time restarts only when its text changes.
+ */
 export function applyGoalLinkChange(
   current: GoalLinks | null,
   change: GoalLinkChange,
+  now: Date = new Date(),
 ): Result<GoalLinks> {
   const removed = new Set(change.removeHubTaskIds);
   const hubTaskIds = [
@@ -136,8 +165,22 @@ export function applyGoalLinkChange(
         change.officeTaskUrl !== undefined
           ? change.officeTaskUrl
           : (current?.officeTaskUrl ?? null),
+      ...nextWaitingOnNat(current, change.waitingOnNat, now),
     },
   };
+}
+
+function nextWaitingOnNat(
+  current: GoalLinks | null,
+  reason: string | null | undefined,
+  now: Date,
+): Pick<GoalLinks, "waitingOnNat" | "waitingOnNatSince"> {
+  const kept = {
+    waitingOnNat: current?.waitingOnNat ?? null,
+    waitingOnNatSince: current?.waitingOnNat ? (current.waitingOnNatSince ?? now) : null,
+  };
+  if (reason === undefined || reason === kept.waitingOnNat) return kept;
+  return { waitingOnNat: reason, waitingOnNatSince: reason === null ? null : now };
 }
 
 /**

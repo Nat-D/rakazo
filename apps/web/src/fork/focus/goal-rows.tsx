@@ -20,6 +20,7 @@ import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { errorText } from "../../lib/query/user-error";
 import type { GoalCopy } from "./goal-copy";
 import { goalNudgeLine, NudgeButton, NudgeHistory, useNudgeSettings } from "./goal-nudge-controls";
+import { NotWaitingOnMeButton, WaitingOnNatReason, waitingOnNatShown } from "./goal-waiting-on-nat";
 
 const STATUS_STYLE: Record<GoalRowStatus, { icon: typeof Hand; className: string }> = {
   needs_you: { icon: Hand, className: "text-warning" },
@@ -96,6 +97,7 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
   const paused = pause.pending && pause.input ? pause.input.paused : goal.nudgePaused;
   const pauseLabel = paused ? copy.resumeNudge : copy.pauseNudge;
   const nudgeLine = goalNudgeLine(goal, useNudgeSettings(), copy, now);
+  const waitingOnNat = waitingOnNatShown(goal, shown);
   return (
     <li
       data-goal-row={goal.itemId}
@@ -108,7 +110,11 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
           {goal.title}
         </p>
         <p className="flex flex-wrap gap-x-3 text-label text-muted-foreground">
-          <span>{copy.reason(goal.reason, shown)}</span>
+          {waitingOnNat ? (
+            <WaitingOnNatReason mark={waitingOnNat} now={now} copy={copy} />
+          ) : (
+            <span>{copy.reason(goal.reason, shown)}</span>
+          )}
           <span className="text-faint-foreground">
             {copy.lastProgress(formatRelativeTime(goal.lastProgressAt, now))}
           </span>
@@ -150,6 +156,7 @@ export function GoalRowView({ goal, now, copy }: { goal: GoalRow; now: Date; cop
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {goal.canNudge && waitingOnNat ? <NotWaitingOnMeButton goal={goal} copy={copy} /> : null}
         {goal.canNudge ? <NudgeButton goal={goal} copy={copy} /> : null}
         {goal.canNudge && goal.nudge.last ? (
           <NudgeHistory goal={goal} copy={copy} now={now} />

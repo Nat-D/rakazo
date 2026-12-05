@@ -79,6 +79,7 @@ function goal(
     hubTasks: [],
     officeTaskId: null,
     officeTaskUrl: null,
+    waitingOnNat: null,
     ...fields,
   };
 }
@@ -137,7 +138,7 @@ export function goalFixture({ chief, research }: FocusBots) {
   };
 }
 
-const fulfill = (route: Route, json: unknown) =>
+export const fulfill = (route: Route, json: unknown) =>
   route.fulfill({ contentType: "application/json", body: JSON.stringify({ json }) });
 
 /**

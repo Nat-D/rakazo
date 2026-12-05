@@ -10,6 +10,7 @@ import {
   HUB_STATUS_STALE_MS,
   summarizeGoalMarks,
   UNKNOWN_HUB_TASK,
+  waitingOnNatAge,
 } from "./goal-status.js";
 
 const NOW = new Date("2026-12-05T12:00:00Z");
@@ -337,6 +338,80 @@ describe("goalStatus: precedence", () => {
       NOW,
     );
     expect(moving.status).toBe("moving");
+  });
+});
+
+describe("goalStatus: the bot's waiting-on-Nat mark (D21)", () => {
+  const marked = (...hubTaskIds: string[]) => ({ hubTaskIds, waitingOnNat: "plan PR #31" });
+
+  it("is Needs you, never due for a nudge, on an open item the bot marked", () => {
+    const result = goalStatus(goal({ links: marked() }), NOW);
+    expect(result).toMatchObject({ status: "needs_you", reason: { kind: "waiting_on_nat" } });
+    expect(goalNudgeDue(result, new Date(NOW.getTime() + 365 * 86_400_000))).toBe(false);
+  });
+
+  it("beats Stalled after a plain closing reply", () => {
+    expect(goalStatus(goal({ links: marked(), run: run() }), NOW).status).toBe("needs_you");
+  });
+
+  it("beats D20 Finished when every linked hub task is done", () => {
+    const result = goalStatus(
+      goal({
+        links: marked("T-1"),
+        hubStatuses: new Map([["T-1", hub({ state: "done" })]]),
+      }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "needs_you", reason: { kind: "waiting_on_nat" } });
+  });
+
+  it("beats a stall the hub lists", () => {
+    const result = goalStatus(
+      goal({
+        links: marked("T-1"),
+        hubStatuses: new Map([["T-1", hub({ needsHumanReason: "stalled" })]]),
+      }),
+      NOW,
+    );
+    expect(result.status).toBe("needs_you");
+  });
+
+  it("beats Moving while the run that set it is still running", () => {
+    const result = goalStatus(
+      goal({ links: marked(), run: run({ status: "running", completedAt: null }) }),
+      NOW,
+    );
+    expect(result).toMatchObject({ status: "needs_you", reason: { kind: "waiting_on_nat" } });
+  });
+
+  it("keeps a parked item Parked: parked means not now", () => {
+    const parked = { title: "Later", notes: "", status: "parked" as const, updatedAt: at(1) };
+    expect(goalStatus(goal({ item: parked, links: marked() }), NOW).status).toBe("parked");
+  });
+
+  it("leaves the hub's own Needs you reason first", () => {
+    const result = goalStatus(
+      goal({
+        links: marked("T-1"),
+        hubStatuses: new Map([["T-1", hub({ needsHuman: true })]]),
+      }),
+      NOW,
+    );
+    expect(result.reason).toEqual({ kind: "hub_needs_you", taskId: "T-1" });
+  });
+});
+
+describe("waitingOnNatAge", () => {
+  it("asks to check the mark from 3 days on, and never before", () => {
+    const since = at(12).toISOString();
+    const threeDays = new Date(at(12).getTime() + 3 * 86_400_000);
+    expect(waitingOnNatAge(since, new Date(threeDays.getTime() - 60_000))).toMatchObject({
+      checkStillTrue: false,
+    });
+    expect(waitingOnNatAge(since, threeDays)).toEqual({
+      minutes: 3 * 24 * 60,
+      checkStillTrue: true,
+    });
   });
 });
 

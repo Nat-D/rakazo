@@ -25,6 +25,14 @@ export const GOAL_NUDGE_NOTICES: Readonly<Record<GoalNudgeKind, string>> = {
   manual: "Manual nudge: this bot was asked to continue a goal.",
 };
 
+/**
+ * The system row Nat's "Not waiting on me" posts in the bot's chat (D21). It quotes the bot's own
+ * reason back to it, as data, so its next run knows the wait is over.
+ */
+export function waitingOnNatClearedNotice(itemId: string, reason: string): string {
+  return `Nat cleared "waiting on Nat" on scratchpad item ${itemId} from the Focus board. Your reason was: ${JSON.stringify(reason)}`;
+}
+
 /** A nudge sent, or a state change the board shows: given up on a goal, or the daily cap hit. */
 export const GoalNudgeOutcomeSchema = z.enum(["sent", "gave_up", "skipped_limit"]);
 export type GoalNudgeOutcome = z.infer<typeof GoalNudgeOutcomeSchema>;
@@ -38,6 +46,8 @@ export const ManualNudgeBlockSchema = z.enum([
   "parked",
   "busy",
   "hub_holds",
+  /** The bot marked the goal as waiting on Nat (D21): clear the mark first. */
+  "waiting_on_nat",
   "too_soon",
   "unavailable",
 ]);

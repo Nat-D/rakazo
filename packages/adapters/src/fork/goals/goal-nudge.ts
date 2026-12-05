@@ -200,6 +200,7 @@ const REFUSALS: Record<ManualNudgeBlock | "not_found", string> = {
   parked: "A parked goal is never nudged",
   busy: "The bot is working or waiting for an answer",
   hub_holds: "A hub task of this goal is waiting on you or will start by itself",
+  waiting_on_nat: "The bot marked this goal as waiting on you. Clear that first",
   too_soon: "This goal was just nudged",
 };
 

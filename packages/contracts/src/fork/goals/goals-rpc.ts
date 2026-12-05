@@ -44,6 +44,8 @@ export const GoalReasonSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("hub_needs_you"), taskId: z.string() }),
   z.object({ kind: z.literal("run_waiting") }),
   z.object({ kind: z.literal("ask_pending") }),
+  /** The bot marked the goal as waiting on Nat's decision (D21); the row's `waitingOnNat` says why. */
+  z.object({ kind: z.literal("waiting_on_nat") }),
   z.object({ kind: z.literal("hub_running"), taskId: z.string() }),
   z.object({ kind: z.literal("run_active") }),
   z.object({ kind: z.literal("follow_up"), at: IsoDate }),
@@ -75,6 +77,10 @@ export const GoalHubTaskSchema = z.object({
 });
 export type GoalHubTask = z.infer<typeof GoalHubTaskSchema>;
 
+/** A bot's reason, its own text, and when it was set or last changed (D21). */
+export const WaitingOnNatSchema = z.object({ reason: z.string(), since: IsoDate });
+export type WaitingOnNat = z.infer<typeof WaitingOnNatSchema>;
+
 export const GoalRowSchema = z.object({
   itemId: Id,
   botId: Id,
@@ -98,6 +104,8 @@ export const GoalRowSchema = z.object({
   hubTasks: z.array(GoalHubTaskSchema),
   officeTaskId: z.string().nullable(),
   officeTaskUrl: z.string().nullable(),
+  /** The bot's own mark that the goal waits on Nat's decision (D21), whatever the status. */
+  waitingOnNat: WaitingOnNatSchema.nullable(),
 });
 export type GoalRow = z.infer<typeof GoalRowSchema>;
 
@@ -139,6 +147,8 @@ export const forkRpc = {
     setNudgePaused: oc
       .input(z.object({ itemId: Id, paused: z.boolean() }))
       .output(z.object({ ok: z.literal(true) })),
+    /** Nat's "Not waiting on me": clears the bot's mark and tells the bot in its chat (D21). */
+    clearWaitingOnNat: oc.input(z.object({ itemId: Id })).output(z.object({ ok: z.literal(true) })),
     ...goalNudgeRpc,
   },
 };

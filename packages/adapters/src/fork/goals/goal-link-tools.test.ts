@@ -36,6 +36,8 @@ function fakeDb() {
     hubTaskIds: row.hubTaskIds ?? [],
     officeTaskId: row.officeTaskId ?? null,
     officeTaskUrl: row.officeTaskUrl ?? null,
+    waitingOnNat: row.waitingOnNat ?? null,
+    waitingOnNatSince: row.waitingOnNatSince ?? null,
     nudgePaused: row.nudgePaused ?? false,
     lastRunId: row.lastRunId ?? null,
   });
@@ -197,6 +199,78 @@ describe("scratchpad tools with goal links", () => {
       expect.objectContaining({ title: "Linked", links: { hubTaskIds: ["T-1"] } }),
       expect.not.objectContaining({ links: expect.anything() }),
     ]);
+  });
+});
+
+describe("scratchpad tools with waitingOnNat (D21)", () => {
+  async function marked(reason: string) {
+    const db = fakeDb();
+    await run("scratchpad_add", { title: "Goal", waitingOnNat: reason }, db);
+    return db;
+  }
+
+  it("sets the trimmed reason on add, with its time, and leaves the item open", async () => {
+    const db = fakeDb();
+    const { result } = await run(
+      "scratchpad_add",
+      { title: "Goal", waitingOnNat: "  plan PR #31 " },
+      db,
+    );
+    expect(result.item).toMatchObject({
+      status: "open",
+      links: { waitingOnNat: "plan PR #31", waitingOnNatSince: expect.any(Date) },
+    });
+  });
+
+  it("saves a waitingOnNat-only update that upstream would refuse as empty", async () => {
+    const db = fakeDb();
+    await run("scratchpad_add", { title: "Goal" }, db);
+    const { result } = await run(
+      "scratchpad_update",
+      { itemId: "item-1", waitingOnNat: "plan PR #31" },
+      db,
+    );
+    expect(result.item).toMatchObject({ links: { waitingOnNat: "plan PR #31" } });
+    expect(db.prisma.scratchpadItem.updateManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  it("replaces the reason on update", async () => {
+    const db = await marked("plan PR #31");
+    await run("scratchpad_update", { itemId: "item-1", waitingOnNat: "merge PR #31" }, db);
+    expect(db.links.get("item-1")).toMatchObject({ waitingOnNat: "merge PR #31" });
+  });
+
+  it("clears the reason and its time on an empty string", async () => {
+    const db = await marked("plan PR #31");
+    const { result } = await run("scratchpad_update", { itemId: "item-1", waitingOnNat: "" }, db);
+    expect(db.links.get("item-1")).toMatchObject({ waitingOnNat: null, waitingOnNatSince: null });
+    expect(result.item).not.toHaveProperty("links");
+  });
+
+  it("keeps the reason when an update omits it", async () => {
+    const db = await marked("plan PR #31");
+    await run("scratchpad_update", { itemId: "item-1", notes: "still waiting" }, db);
+    expect(db.links.get("item-1")).toMatchObject({ waitingOnNat: "plan PR #31" });
+  });
+
+  it("refuses a reason over 120 characters without writing", async () => {
+    const db = await marked("plan PR #31");
+    const { result } = await run(
+      "scratchpad_update",
+      { itemId: "item-1", waitingOnNat: "x".repeat(121) },
+      db,
+    );
+    expect(result).toHaveProperty("error");
+    expect(db.links.get("item-1")).toMatchObject({ waitingOnNat: "plan PR #31" });
+  });
+
+  it("offers waitingOnNat on both tools only with the switch on", () => {
+    for (const name of ["scratchpad_add", "scratchpad_update"]) {
+      const on = forkExtendToolDefinitions(workTools, ON).find((tool) => tool.name === name)!;
+      expect(on.inputSchema.properties).toHaveProperty("waitingOnNat");
+      const off = forkExtendToolDefinitions(workTools, {}).find((tool) => tool.name === name)!;
+      expect(off.inputSchema.properties).not.toHaveProperty("waitingOnNat");
+    }
   });
 });
 

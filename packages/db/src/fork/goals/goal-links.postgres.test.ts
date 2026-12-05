@@ -66,7 +66,7 @@ describePostgres("fork goal links (PostgreSQL)", () => {
     await db.pool.end();
   });
 
-  it("exports links without the last run and imports them onto the new item", async () => {
+  it("exports links without the last run or the waiting-on-Nat mark and imports them onto the new item", async () => {
     vi.stubEnv("FORK_FOCUS_BOARD", "on");
     await system(async () => {
       await item(`source-${suffix}`);
@@ -75,7 +75,13 @@ describePostgres("fork goal links (PostgreSQL)", () => {
         itemId: `source-${suffix}`,
         spaceId: ids.spaceId,
         botId: ids.botId,
-        links: { hubTaskIds: ["T-1"], officeTaskId: "OT-1", officeTaskUrl: null },
+        links: {
+          hubTaskIds: ["T-1"],
+          officeTaskId: "OT-1",
+          officeTaskUrl: null,
+          waitingOnNat: "plan PR #31",
+          waitingOnNatSince: new Date(),
+        },
         lastRunId: "run-1",
       });
       await prisma.forkGoalLink.update({
@@ -103,6 +109,7 @@ describePostgres("fork goal links (PostgreSQL)", () => {
         hubTaskIds: ["T-1"],
         nudgePaused: true,
         lastRunId: null,
+        waitingOnNat: null,
       });
     });
   });
@@ -131,7 +138,13 @@ describePostgres("fork goal links (PostgreSQL)", () => {
         itemId: `deleted-${suffix}`,
         spaceId: ids.spaceId,
         botId: ids.botId,
-        links: { hubTaskIds: [], officeTaskId: null, officeTaskUrl: null },
+        links: {
+          hubTaskIds: [],
+          officeTaskId: null,
+          officeTaskUrl: null,
+          waitingOnNat: null,
+          waitingOnNatSince: null,
+        },
         lastRunId: "run-1",
       });
       await prisma.scratchpadItem.delete({ where: { id: `deleted-${suffix}` } });

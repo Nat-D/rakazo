@@ -78,7 +78,7 @@ export type GoalStatusInput = {
     status: "open" | "parked";
     updatedAt: Date;
   };
-  links: { hubTaskIds: string[] } | null;
+  links: { hubTaskIds: string[]; waitingOnNat?: string | null } | null;
   run: GoalRun | null;
   /** The bot's active routines; one whose id is in the item's notes is the goal's follow-up. */
   routines: readonly { id: string; nextRunAt: Date | null }[];
@@ -150,8 +150,19 @@ const iso = (date: Date) => date.toISOString();
 /**
  * One goal's status at `now`. Only explicit waits are Needs you (D7): a run that ended with a
  * plain reply is progress, so a goal left open after "will continue" goes Stalled once nothing
- * will wake the bot. Rules run in order: Needs you, Moving, Waiting, then Parked, Finished (every
- * counted hub task done or cancelled, D20) or Stalled.
+ * will wake the bot. Rules run in order, the first that holds wins:
+ *
+ * 1. Needs you, on an explicit wait: the hub lists a linked task for Nat, the goal's run waits
+ *    for an answer, its question card is pending, or (D21) the bot marked the open item as
+ *    waiting on Nat's decision. A parked item keeps its mark but stays Parked (step 4).
+ * 2. Moving: the goal's run or a linked hub task is working.
+ * 3. Waiting: something timed or awaited will wake the bot.
+ * 4. Parked.
+ * 5. Stalled on a task the hub lists as stalled.
+ * 6. Finished (D20): every counted hub task done or cancelled.
+ * 7. Stalled: nothing scheduled.
+ *
+ * So a waiting-on-Nat mark beats Moving, Waiting, Finished and Stalled, and it is never nudged.
  */
 export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult {
   const { item, run } = input;
@@ -229,6 +240,8 @@ export function goalStatus(input: GoalStatusInput, now: Date): GoalStatusResult 
   if (hubNeedsYou) return result("needs_you", { kind: "hub_needs_you", taskId: hubNeedsYou.id });
   if (run && WAITING_RUN.has(run.status)) return result("needs_you", { kind: "run_waiting" });
   if (run?.pendingAsk) return result("needs_you", { kind: "ask_pending" });
+  if (item.status === "open" && input.links?.waitingOnNat)
+    return result("needs_you", { kind: "waiting_on_nat" });
 
   const hubRunning = counted.find(
     (task) =>
@@ -374,4 +387,19 @@ export function summarizeGoalMarks(
     if (status !== "parked" && status !== "finished") counts[status] += 1;
   }
   return { worst: GOAL_STATUSES.find((status) => counts[status] > 0) ?? null, counts };
+}
+
+/** A waiting-on-Nat mark this old is shown muted, to check it still holds (D21). Never Stalled. */
+export const WAITING_ON_NAT_CHECK_AFTER_MS = 3 * 24 * 60 * 60_000;
+
+/** How long a waiting-on-Nat mark has waited at `now`, and whether it is old enough to check. */
+export function waitingOnNatAge(
+  since: string,
+  now: Date,
+): { minutes: number; checkStillTrue: boolean } {
+  const waited = Math.max(0, now.getTime() - Date.parse(since));
+  return {
+    minutes: Math.floor(waited / 60_000),
+    checkStillTrue: waited >= WAITING_ON_NAT_CHECK_AFTER_MS,
+  };
 }

@@ -5,6 +5,7 @@ export * from "./goals/goal-board-read.js";
 export * from "./goals/goal-nudge.js";
 export * from "./goals/goal-owner.js";
 export * from "./goals/goal-signals.js";
+export * from "./goals/goal-waiting-on-nat.js";
 export * from "./goals/hub-observer-client.js";
 export * from "./goals/hub-push.js";
 export * from "./goals/hub-status-sync.js";

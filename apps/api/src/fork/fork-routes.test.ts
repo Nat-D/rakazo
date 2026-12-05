@@ -103,6 +103,9 @@ describe("forkRoutes", () => {
     await expect(
       call(routes.goals.nudgeSettings, undefined, { context: { actor } }),
     ).rejects.toThrow("Not found");
+    await expect(
+      call(routes.goals.clearWaitingOnNat, { itemId: "i" }, { context: { actor } }),
+    ).rejects.toThrow("Not found");
     expect(prisma.bot.findMany).not.toHaveBeenCalled();
   });
 
@@ -249,6 +252,16 @@ describe("forkRoutes", () => {
       expect(db.bot.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: "b" } }),
       );
+    });
+
+    it("refuses another member's goal Not waiting on me, before any write", async () => {
+      const { routes, db } = owned("theirs");
+      const transaction = vi.fn();
+      Object.assign(db, { $transaction: transaction });
+      await expect(
+        call(routes.goals.clearWaitingOnNat, { itemId: "i" }, { context: { actor } }),
+      ).rejects.toMatchObject(forbidden);
+      expect(transaction).not.toHaveBeenCalled();
     });
 
     it("refuses another member's goal its nudge history", async () => {

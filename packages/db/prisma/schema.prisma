@@ -3572,6 +3572,10 @@ model ForkGoalLink {
   /// When Rakazo gave up nudging the goal automatically. Outlives the nudge records it was counted
   /// from; progress or a person's message after it, or a manual nudge (which clears it), ends it.
   nudgeGaveUpAt DateTime?
+  /// The bot's own reason it waits on Nat's decision (D21); null when it does not.
+  waitingOnNat      String?
+  /// When that reason was set or last changed; cleared with it.
+  waitingOnNatSince DateTime?
   /// The run that last added or updated the item through a tool.
   lastRunId     String?
   updatedAt     DateTime @updatedAt
