@@ -30,7 +30,7 @@ probe_report() {
       EnvironmentFile) echo "unit EnvironmentFile=${line#*=}" ;;
     esac
   done <<<"$unit_text"
-  systemctl --user show -p KillMode -p TimeoutStopUSec "$UNIT" | sed 's/^/unit /'
+  systemctl --user show -p KillMode -p TimeoutStopUSec -p TimeoutStartUSec "$UNIT" | sed 's/^/unit /'
   if grep -Eq '^[[:space:]]*ExecStop(Post)?=.*compose.*[[:space:]](stop|down)' <<<"$unit_text"; then
     echo "postgres_stopped_by_unit=yes"
   else

@@ -71,13 +71,16 @@ From emilion, as `nat`, paste this as is. It runs the scripts from `origin/main`
 old checkout:
 
 ```sh
-lxc exec rakazo -- su -l ubuntu -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); . ~/.nvm/nvm.sh >/dev/null && cd ~/rakazo && git fetch -q origin main && d=$(mktemp -d) && for f in update-vm.sh rollback-vm.sh lib.sh smoke-dev.mjs env-probe.mjs; do git show origin/main:scripts/self-host/$f > "$d/$f"; done && bash "$d/update-vm.sh"; echo "exit=$?"'
+lxc exec rakazo -- su -l ubuntu -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); d=$(mktemp -d) || exit 1; trap "rm -rf -- \"\$d\"" EXIT; . ~/.nvm/nvm.sh >/dev/null && cd ~/rakazo && git fetch -q origin main && (for f in update-vm.sh rollback-vm.sh lib.sh smoke-dev.mjs env-probe.mjs; do git show origin/main:scripts/self-host/$f > "$d/$f" && test -s "$d/$f" || { echo "could not fetch $f from origin/main" >&2; exit 1; }; done) && bash "$d/update-vm.sh"; echo "exit=$?"'
 ```
 
 - `su -l ubuntu -c`, not `sudo -u ubuntu -i bash -c '...'`: `sudo -i` hands the command to the
   login shell, which expands `$d` and `$f` too early (empty), so every redirect becomes `> /` and
   you get `bash: line 1: /: Is a directory` and exit=1 before the script starts (seen 2026-12-06;
   nothing changed on the VM).
+- Each file must come out of `git show` non-empty, or nothing runs (`could not fetch <file>`,
+  exit=1). The temp directory is removed when the shell exits; `update-vm.sh` has copied itself
+  to its own run directory by then.
 - nvm is sourced because `node` is not on `PATH` in a non-interactive login shell.
 - The scripts come from `origin/main` because `update-vm.sh` copies itself from the old checkout,
   which can lack fixes the update brings in (the first live run's checkout predated #32).
@@ -166,7 +169,7 @@ that Rakazo is broken; check the web app on the phone before acting on it.
 From emilion, the same form as the update (swap the script name; add its flags after `bash "$d/rollback-vm.sh"`):
 
 ```sh
-lxc exec rakazo -- su -l ubuntu -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); . ~/.nvm/nvm.sh >/dev/null && cd ~/rakazo && git fetch -q origin main && d=$(mktemp -d) && for f in update-vm.sh rollback-vm.sh lib.sh smoke-dev.mjs env-probe.mjs; do git show origin/main:scripts/self-host/$f > "$d/$f"; done && bash "$d/rollback-vm.sh"; echo "exit=$?"'
+lxc exec rakazo -- su -l ubuntu -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); d=$(mktemp -d) || exit 1; trap "rm -rf -- \"\$d\"" EXIT; . ~/.nvm/nvm.sh >/dev/null && cd ~/rakazo && git fetch -q origin main && (for f in update-vm.sh rollback-vm.sh lib.sh smoke-dev.mjs env-probe.mjs; do git show origin/main:scripts/self-host/$f > "$d/$f" && test -s "$d/$f" || { echo "could not fetch $f from origin/main" >&2; exit 1; }; done) && bash "$d/rollback-vm.sh"; echo "exit=$?"'
 ```
 
 In an interactive `ubuntu` shell:
@@ -243,6 +246,35 @@ SQL
 
 Never use `scripts/restore.sh` instead: it ends by starting the containerised services on the
 same ports.
+
+## Cold boot
+
+The unit's `ExecStartPre` (`docker compose ... up postgres -d --wait`) runs under the unit's
+`TimeoutStartSec`. The unit sets none, so it gets systemd's 90 s. After the host reboot on
+2026-12-06 that was too short: the first start was killed while Postgres was still becoming
+healthy, and only `Restart=on-failure` brought Rakazo up (`NRestarts=1`). The drop-in
+`systemd/rakazo.service.d/10-cold-boot.conf` sets `TimeoutStartSec=300` (why 300 s is in the
+file). It changes no `Exec*`/`EnvironmentFile=` line, so `unit_hash` and P2 stay valid, and
+`--probe` prints `unit TimeoutStartUSec=...` to check it. Installing it is a change to the live
+unit, so Nat does it, as `ubuntu` on the VM, from an up-to-date checkout:
+
+```sh
+mkdir -p ~/.config/systemd/user/rakazo.service.d
+install -m 0644 ~/rakazo/scripts/self-host/systemd/rakazo.service.d/10-cold-boot.conf \
+  ~/.config/systemd/user/rakazo.service.d/
+systemctl --user daemon-reload
+systemctl --user show -p TimeoutStartUSec rakazo.service   # TimeoutStartUSec=5min
+```
+
+`daemon-reload` does not restart the unit; the value applies from the next start. While an
+update's start waits on `ExecStartPre` it can now take up to 300 s before systemd gives up,
+instead of 90 s; on a warm start Postgres is already healthy and this costs nothing.
+
+Optional, so a slow Postgres fails `ExecStartPre` with Compose's own message rather than being
+killed by systemd: add `--wait-timeout 240` to that `ExecStartPre` line (Compose v2.20 or newer;
+`docker compose up --help | grep wait-timeout`). That edits the unit's `ExecStartPre`, so
+`unit_hash` changes: redo P2 (`--probe`) and update `unit_hash` in `~/.config/rakazo-update.conf`
+afterwards, or the next update refuses with exit 2.
 
 ## Rakazo is down
 
