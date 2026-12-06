@@ -938,6 +938,34 @@ describe("T1: preflight refusals", { concurrency: 4 }, () => {
       w.writeConfig();
       assert.match((await refusedBeforeStop(w)).stdout, /has no unit_hash/);
     }));
+
+  test("the cold-boot drop-in keeps unit_hash, and --probe reports TimeoutStartUSec", () =>
+    withWorld({}, async (w) => {
+      const before = await w.update(["--probe"]);
+      assert.equal(before.code, 0, before.all);
+      assert.match(before.stdout, /^unit TimeoutStartUSec=1min 30s$/m);
+      // As `systemctl --user cat` shows the unit once the drop-in is installed.
+      const dropIn = readFileSync(
+        new URL("./systemd/rakazo.service.d/10-cold-boot.conf", import.meta.url),
+        "utf8",
+      );
+      assert.match(dropIn, /^TimeoutStartSec=300$/m);
+      assert.ok(!/^\s*(ExecStart|ExecStop|EnvironmentFile)/m.test(dropIn), "no hashed line");
+      const unitFile = path.join(w.shim, "unit.txt");
+      writeFileSync(
+        unitFile,
+        `${readFileSync(unitFile, "utf8")}\n# ~/.config/systemd/user/rakazo.service.d/10-cold-boot.conf\n${dropIn}`,
+      );
+      const after = await w.update(["--probe"]);
+      assert.equal(after.code, 0, after.all);
+      assert.match(after.stdout, /^unit TimeoutStartUSec=5min$/m);
+      assert.equal(
+        after.stdout.match(/^unit_hash=(\S+)$/m)[1],
+        before.stdout.match(/^unit_hash=(\S+)$/m)[1],
+      );
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+    }));
 });
 
 /** Polls a condition, for the lock holder to start. */

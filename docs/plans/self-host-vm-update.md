@@ -1008,6 +1008,31 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
   --allow-rolled-back` again (T6's commit is still `origin/main`). The rollback forgets anything T6
   held back, and the re-update holds it back again (section 7.2).
 
+### 11.3 T6 findings (2026-12-06)
+
+1. **Run 2, exit 2.** tailscaled's Tailscale Serve listeners on the tailnet address
+   (`%tailscale0:5173`) carry no pid in `ss`, so the port check counted them as a foreign holder.
+   Fixed in PR #36: `listeners()` keeps only loopback and wildcard addresses.
+2. **Run 3, exit 7.** `worker_processes()` matched on `comm`, but Node renames its main thread to
+   `MainThread`, so the worker was never found. Fixed in PR #37 (match on `cmdline`, or `cwd` plus
+   the unit's cgroup), together with the summary's "applied now" line.
+3. **Cold boot.** After the host reboot (~02:15Z) the unit's first start was killed at 02:25:46Z
+   in `ExecStartPre` (`docker compose ... up postgres -d --wait`) while Postgres was still becoming
+   healthy: the unit sets no `TimeoutStartSec`, so systemd's 90 s applied. `Restart=on-failure`
+   brought it up at 02:26:10Z (`NRestarts=1`). Not caused by the update, but a cold boot should not
+   depend on a retry. Fix: the fork drop-in `scripts/self-host/systemd/rakazo.service.d/10-cold-boot.conf`
+   (`TimeoutStartSec=300`, about three times what that boot needed), which leaves `unit_hash`
+   unchanged; optionally `--wait-timeout 240` on `ExecStartPre`, which changes it (redo P2).
+   README "Cold boot". Installing it on the VM is Nat's step.
+4. **Why T5 missed 1 and 2.** T5 ran with shims: a Tailscale shim that bound no tailnet listener
+   and processes whose `comm` was `node`. T1 now models both as the VM shows them.
+5. **T6 exit 0 is still to be shown** on the next real deploy (a new `origin/main`), not on a
+   repair run.
+6. **README command (review of PR #35).** The `git show origin/main:... > file` loop did not stop on
+   a failed `git show`, and the `mktemp -d` directory was never removed. The update and rollback
+   commands now check each file is non-empty (else `could not fetch <file>`, exit=1, nothing runs)
+   and remove the directory on exit with a `trap`.
+
 Until T5 step 2 passes, nothing in this plan, the README or a summary may say that the code-only
 rollback works. The same applies to the restore until T5 step 3 passes.
 

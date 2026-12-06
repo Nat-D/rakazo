@@ -104,6 +104,13 @@ case "$1" in
     tick
     if [[ $* == *KillMode* ]]; then
       printf 'KillMode=mixed\nTimeoutStopUSec=30s\n'
+      # TimeoutStartSec= from the unit text (a test appends the cold-boot drop-in), else the default.
+      start_timeout=$(sed -n 's/^TimeoutStartSec=//p' "$SHIM_STATE/unit.txt" | tail -n1)
+      case $start_timeout in
+        '') echo 'TimeoutStartUSec=1min 30s' ;;
+        300) echo 'TimeoutStartUSec=5min' ;;
+        *) echo "TimeoutStartUSec=${start_timeout}s" ;;
+      esac
     elif [[ $* == *NRestarts* || $* == *SubState* ]]; then
       case $(unit_state) in
         active) sub=running ;;
