@@ -90,7 +90,7 @@ start() {
   now=$(date +%s%3N)
   ticks=$(((now + 500) * $(getconf CLK_TCK) / 1000))
   for pid in $(ls "$RAKAZO_UPDATE_PROC" | grep -E '^[0-9]+$'); do
-    echo "$pid (node) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 $ticks 0 0" >"$RAKAZO_UPDATE_PROC/$pid/stat"
+    echo "$pid ($(cat "$RAKAZO_UPDATE_PROC/$pid/comm")) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 $ticks 0 0" >"$RAKAZO_UPDATE_PROC/$pid/stat"
   done
   if knob stale-heartbeat; then now=1000; fi
   echo "{\"heartbeat\": $((now + 1))}" >"$RAKAZO_UPDATE_HEARTBEAT_FILE"

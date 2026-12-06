@@ -404,6 +404,7 @@ async function makeWorld({
   env = DEFAULT_ENV,
   otherWorker = false,
   worker = true,
+  wrappers = false,
   files: oldFiles = {},
 } = {}) {
   const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "self-host-t1-")));
@@ -555,13 +556,20 @@ async function makeWorld({
   writeFileSync(path.join(w.backups, "bootstrap-20261203T000000Z.dump"), "PGDMP-bootstrap\n");
 
   writeFileSync(path.join(w.proc, "stat"), "cpu 0\nbtime 0\n");
-  const proc = (pid, cwd, cgroup = UNIT_CGROUP) => {
+  // As on the live VM (T6): Node names its main thread, so a node process's comm is
+  // "MainThread"; argv[0] in cmdline is the node binary. Wrappers keep their own comm and argv[0].
+  const NODE = {
+    comm: "MainThread",
+    argv: ["/usr/bin/node", "../../scripts/dev-watch.mjs", "src/index.ts"],
+  };
+  const proc = (pid, cwd, cgroup = UNIT_CGROUP, { comm, argv } = NODE) => {
     mkdirSync(path.join(w.proc, String(pid)), { recursive: true });
-    writeFileSync(path.join(w.proc, String(pid), "comm"), "node\n");
+    writeFileSync(path.join(w.proc, String(pid), "comm"), `${comm}\n`);
+    writeFileSync(path.join(w.proc, String(pid), "cmdline"), `${argv.join("\0")}\0`);
     writeFileSync(path.join(w.proc, String(pid), "cgroup"), cgroup);
     writeFileSync(
       path.join(w.proc, String(pid), "stat"),
-      `${pid} (node) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n`,
+      `${pid} (${comm}) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n`,
     );
     symlinkSync(cwd, path.join(w.proc, String(pid), "cwd"));
   };
@@ -569,6 +577,15 @@ async function makeWorld({
   proc(102, path.join(w.root, "apps/api"));
   proc(103, path.join(w.root, "infra/sandboxes/supervisor"));
   if (worker) proc(104, path.join(w.root, "apps/worker"));
+  if (wrappers) {
+    // The live tree above the worker: pnpm's native binary, then `sh -c node ...dev-watch.mjs`.
+    const workerDir = path.join(w.root, "apps/worker");
+    proc(110, workerDir, UNIT_CGROUP, { comm: "pnpm-native", argv: ["pnpm", "dev"] });
+    proc(111, workerDir, UNIT_CGROUP, {
+      comm: "sh",
+      argv: ["sh", "-c", "node ../../scripts/dev-watch.mjs src/index.ts"],
+    });
+  }
   proc(999, base, "0::/user.slice/user-1000.slice/session-1.scope\n");
   if (otherWorker)
     proc(105, path.join(base, "other/apps/worker"), "0::/user.slice/session-2.scope\n");
@@ -1045,13 +1062,50 @@ describe("T1: git positions", { concurrency: 4 }, () => {
 });
 
 describe("T1: deferral picture", { concurrency: 4 }, () => {
+  test("the summary names the new ordinary migration as applied at start and the new deferred one as held back", () =>
+    withWorld({}, async (w) => {
+      w.push({ ...migration("20261204000000_add"), ...migration(DEFERRED, true) });
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.stdout, new RegExp(`held back: ${DEFERRED} \\(applies at the next start`));
+      assert.match(
+        r.stdout,
+        /applied at start: 20261204000000_add \(_prisma_migrations after the start\)$/m,
+      );
+      assert.ok(!/applies at start/.test(r.stdout), "the plan line is replaced after the start");
+
+      // The next update applies its own new migration and the one held by the earlier run.
+      w.push(migration("20261205000000_more"));
+      const next = await w.update();
+      assert.equal(next.code, 0, next.all);
+      assert.match(next.stdout, /held back: none/);
+      assert.match(
+        next.stdout,
+        new RegExp(`applied at start: (${DEFERRED},20261205000000_more|20261205000000_more,${DEFERRED}) \\(`),
+      );
+      assert.deepEqual(
+        w.db("applied").sort(),
+        ["20260101000000_init", "20261204000000_add", DEFERRED, "20261205000000_more"].sort(),
+      );
+    }));
+
+  test("a failed start leaves the pre-start plan of what the start applies", () =>
+    withWorld({}, async (w) => {
+      w.push({ ...migration("20261204000000_add"), ...migration(DEFERRED, true) });
+      w.knob("web-broken", 99);
+      const r = await w.update();
+      assert.equal(r.code, 7, r.all);
+      assert.match(r.stdout, new RegExp(`held back: ${DEFERRED} `));
+      assert.match(r.stdout, /applies at start: 20261204000000_add \(plan before the stop\)$/m);
+    }));
+
   test("the query runs inside the container, read-only, with no URL; no deferred table means nothing due", () =>
     withWorld({}, async (w) => {
       writeFileSync(path.join(w.shim, "db/tables"), "false true\n");
       w.push(migration("20261204000000_add"));
       const r = await w.update();
       assert.equal(r.code, 0, r.all);
-      assert.match(r.stdout, /applied now: none/);
+      assert.match(r.stdout, /applied at start: 20261204000000_add \(_prisma_migrations after the start\)/);
       const sql = readOr(path.join(w.shim, "sql.log"));
       assert.match(sql, /SET TRANSACTION READ ONLY/);
       assert.ok(!sql.includes('_deferred_migrations" WHERE') && !sql.includes("postgres://"));
@@ -1446,6 +1500,43 @@ describe("T1: smoke checks", { concurrency: 4 }, () => {
     withWorld({ otherWorker: true }, async (w) => {
       w.push(migration("20261204000000_add"));
       w.knob("stale-heartbeat");
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.stdout, /heartbeat ⚠ not conclusive \(another worker on this VM\)/);
+    }));
+
+  test("a worker whose comm is MainThread (as Node names it) passes the smoke test", () =>
+    withWorld({}, async (w) => {
+      assert.equal(readFileSync(path.join(w.proc, "104", "comm"), "utf8"), "MainThread\n");
+      w.push(migration("20261204000000_add"));
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.stdout, /worker process ✓ heartbeat ✓/);
+    }));
+
+  test("sh and pnpm-native wrappers in apps/worker beside the node worker change nothing", () =>
+    withWorld({ wrappers: true }, async (w) => {
+      w.push(migration("20261204000000_add"));
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.stdout, /worker process ✓ heartbeat ✓/);
+    }));
+
+  test("sh and pnpm-native wrappers in apps/worker without a node worker still fail", () =>
+    withWorld({ worker: false, wrappers: true }, async (w) => {
+      w.push(migration("20261204000000_add"));
+      const r = await w.update();
+      assert.equal(r.code, 7, r.all);
+      assert.match(r.stdout, /worker process \(cwd apps\/worker in rakazo.service\) ✗/);
+    }));
+
+  test("a MainThread node worker outside the unit counts as another worker", () =>
+    withWorld({ otherWorker: true, wrappers: true }, async (w) => {
+      assert.equal(readFileSync(path.join(w.proc, "105", "comm"), "utf8"), "MainThread\n");
+      const probe = await w.update(["--probe"]);
+      assert.equal(probe.code, 0, probe.all);
+      assert.match(probe.stdout, /^other_workers=1 /m);
+      w.push(migration("20261204000000_add"));
       const r = await w.update();
       assert.equal(r.code, 0, r.all);
       assert.match(r.stdout, /heartbeat ⚠ not conclusive \(another worker on this VM\)/);
