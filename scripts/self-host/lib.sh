@@ -280,12 +280,19 @@ check_disk() {
 pid_in_unit() { grep -q "/$UNIT" "$PROC/$1/cgroup" 2>/dev/null; }
 comm_of() { cat "$PROC/$1/comm" 2>/dev/null || echo '?'; }
 
-# "port pid address" for every listener on our ports; pid is - when ss cannot see it.
+# "port pid address" for every listener on our ports that can collide with the stack; pid is -
+# when ss cannot see it. dev.mjs's portFree() binds only 127.0.0.1, so only loopback
+# (127.0.0.0/8, [::1], [::ffff:127.x]) and wildcard (0.0.0.0, *, [::], [::ffff:0.0.0.0])
+# listeners count, with or without a %iface suffix. Listeners on other specific addresses are
+# dropped: Tailscale Serve (tailscaled, a system service whose pid ss cannot show us) listens on
+# the tailnet addresses (100.x, [fd7a:...]) on our ports, and LAN addresses cannot collide either.
 listeners() {
   ss -ltnpH 2>/dev/null | awk -v ports=" ${PORTS[*]} " '{
     local = $4; n = split(local, parts, ":"); port = parts[n]
     addr = substr(local, 1, length(local) - length(port) - 1)
     if (index(ports, " " port " ") == 0) next
+    host = addr; sub(/%[^%]*$/, "", host)
+    if (host !~ /^(127\.[0-9.]+|\[::1\]|::1|\[::ffff:127\.[0-9.]+\]|0\.0\.0\.0|\*|\[::\]|::|\[::ffff:0\.0\.0\.0\])$/) next
     found = 0; rest = $0
     while (match(rest, /pid=[0-9]+/)) {
       print port, substr(rest, RSTART + 4, RLENGTH - 4), addr; found = 1

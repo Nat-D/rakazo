@@ -848,6 +848,18 @@ describe("T1: preflight refusals", { concurrency: 4 }, () => {
       assert.match(r.stdout, /a process outside rakazo.service listens/);
     }));
 
+  // Pid-less listeners (ss shows no pid for processes of other users) on a colliding address are
+  // still foreign; Tailscale Serve's tailnet-only listeners are covered in "T1: Tailscale Serve".
+  for (const addr of ["0.0.0.0", "127.0.0.1"]) {
+    test(`a pid-less listener on ${addr}:5173 is refused as foreign`, () =>
+      withWorld({}, async (w) => {
+        w.knob("foreign-pidless", addr);
+        const r = await refusedBeforeStop(w);
+        assert.match(r.stdout, /a process outside rakazo.service listens on 5173/);
+        assert.match(r.stdout, /port pid command: 5173 - \?/);
+      }));
+  }
+
   test("a dirty tracked file is refused before anything else runs; untracked files are fine", () =>
     withWorld({}, async (w) => {
       writeFileSync(path.join(w.root, "README.md"), "edited\n");
@@ -1976,4 +1988,54 @@ describe("env-probe.mjs", () => {
       "dev_host=loopback: RAKAZO_DEV_HOST does not match the config (unset)",
     ]);
   });
+});
+
+// T6 regression: with tailnet=on, tailscaled runs Tailscale Serve listeners on the tailnet
+// addresses on our ports, and ss shows no pid for them. They cannot collide with dev.mjs's
+// 127.0.0.1 binds, so preflight, the stop's wait, the start's port check and the smoke test
+// must all ignore them.
+describe("T1: Tailscale Serve listeners on the tailnet addresses", { concurrency: 4 }, () => {
+  test("preflight accepts them (no exit 2)", () =>
+    withWorld({}, async (w) => {
+      w.knob("tailnet-serve");
+      const r = await w.update();
+      assert.notEqual(r.code, 2, r.all);
+      assert.equal(r.code, 0, r.all);
+      assert.ok(!r.stdout.includes("listens on"), r.stdout);
+    }));
+
+  test("a full update passes the stop's wait, the start's check and the smoke test (exit 0)", () =>
+    withWorld({}, async (w) => {
+      w.push(migration("20261204000000_add"));
+      w.knob("tailnet-serve");
+      const r = await w.update();
+      assert.equal(r.code, 0, r.all);
+      assert.ok(w.calls().includes("systemctl --user stop rakazo.service"), w.calls());
+      assert.ok(w.starts() >= 1);
+      assert.equal(w.unitState(), "active");
+      assert.match(r.stdout, /ports in unit ✓/);
+    }));
+
+  // Each later caller on its own: without the filter, "after-stop" fails the stop's wait (exit 6)
+  // and "after-start" fails the smoke test's "ports in unit" check (exit 7).
+  for (const when of ["after-stop", "after-start"]) {
+    test(`appearing ${when.replace("-", " the ")} they do not fail the update (exit 0)`, () =>
+      withWorld({}, async (w) => {
+        w.push(migration("20261204000000_add"));
+        w.knob("tailnet-serve", when);
+        const r = await w.update();
+        assert.equal(r.code, 0, r.all);
+        assert.match(r.stdout, /ports in unit ✓/);
+      }));
+  }
+
+  test("a foreign loopback listener is still refused alongside them", () =>
+    withWorld({}, async (w) => {
+      w.knob("tailnet-serve");
+      w.knob("foreign");
+      const r = await w.update();
+      assert.equal(r.code, 2, r.all);
+      assert.match(r.stdout, /a process outside rakazo.service listens on 5173/);
+      assert.ok(!r.stdout.includes("5173 - ?"), r.stdout);
+    }));
 });
