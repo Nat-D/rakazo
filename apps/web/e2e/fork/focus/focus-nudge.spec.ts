@@ -30,8 +30,9 @@ test("a manual nudge posts a marked system row, and auto-nudge starts off", asyn
   await expect(row).toContainText("Nudged by hand");
 
   await page.goto(`/app/${bots.chief}`);
-  // A system row, never a message that looks like the person wrote it (D3).
-  await expect(page.getByText(MANUAL_NOTICE)).toBeVisible();
+  // A system row, never a message that looks like the person wrote it (D3). Read in the
+  // transcript: the roster's preview line for the chat may show the same text once it updates.
+  await expect(page.getByTestId("transcript").getByText(MANUAL_NOTICE)).toBeVisible();
   await expect(
     page.locator('[data-testid="message-user-bubble"]', { hasText: MANUAL_NOTICE }),
   ).toHaveCount(0);

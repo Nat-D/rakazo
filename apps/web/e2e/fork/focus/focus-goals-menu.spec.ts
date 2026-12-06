@@ -1,7 +1,8 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { captureScreenshot } from "../../helpers/helpers";
-import { badge, box, mockGoals, settle, setUpBots, tile } from "./focus-fixtures";
+import { badge, mockGoals, settle, setUpBots, tile } from "./focus-fixtures";
+import { longPress } from "./focus-long-press";
 
 // Fork only: "Goals" in a bot's chat menu (Nat, 5 Dec 2026; docs/plans/focus-board.md, "Phone
 // badge and goal sheet"). It follows the Focus rule: the sheet on that bot below 768 px or with the
@@ -29,62 +30,6 @@ async function expectSheetOn(page: Page, botId: string) {
   );
 }
 
-/** What `longPress` leaves on `window` for the test to read. */
-type LongPressProbe = { releaseCancelled?: boolean; menuOpened?: Promise<void> };
-
-/**
- * Press and hold, as a finger does: the menu opens after Base UI's 500 ms long press, and the
- * finger lifts as soon as it has.
- *
- * The release is timed in the page, not by polling the menu from the test: a poll notices the
- * menu some unknown time later, and a hold that runs on that long reaches Chromium's own
- * long-press gesture (a contextmenu, or a touch drag of the draggable tile), after which the
- * release is no longer the plain touchend the tap guard cancels. Waiting on the trigger's
- * `data-popup-open` (what the guard itself reads) makes every hold the same length.
- */
-async function longPress(page: Page, target: Locator) {
-  const { x, y, width, height } = await box(target);
-  const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
-  await target.evaluate((trigger) => {
-    const probe = window as unknown as LongPressProbe;
-    delete probe.releaseCancelled;
-    probe.menuOpened = new Promise<void>((resolve, reject) => {
-      const giveUp = setTimeout(() => {
-        observer.disconnect();
-        reject(new Error("longPress: the menu did not open within 10 s of the press"));
-      }, 10_000);
-      const observer = new MutationObserver(() => {
-        if (!trigger.hasAttribute("data-popup-open")) return;
-        clearTimeout(giveUp);
-        observer.disconnect();
-        resolve();
-      });
-      observer.observe(trigger, { attributes: true, attributeFilter: ["data-popup-open"] });
-    });
-    // Whether the page cancelled the release: a cancelled touchend gets no click after it.
-    document.addEventListener(
-      "touchend",
-      (event) => {
-        probe.releaseCancelled = event.defaultPrevented;
-      },
-      { once: true },
-    );
-  });
-  const cdp = await page.context().newCDPSession(page);
-  try {
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-    await page.evaluate(() => (window as unknown as LongPressProbe).menuOpened);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  } finally {
-    await cdp.detach();
-  }
-  await expect(page.getByRole("menu")).toBeVisible();
-  // T-3242: the release of a press and hold is not also a tap on the bot.
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as LongPressProbe).releaseCancelled))
-    .toBe(true);
-}
-
 /** The phone drawer open on the minimized rail, on the chief's chat. */
 async function openPhoneRail(page: Page, label: string) {
   const bots = await setUpBots(page, label);
@@ -108,8 +53,8 @@ test.describe("on a phone with the rail on", () => {
   test("press and hold a bot, then Goals opens the Focus sheet on that bot", async ({
     page,
   }, testInfo) => {
-    const { bots, research } = await openPhoneRail(page, "menu-phone");
-    await longPress(page, research);
+    const { bots } = await openPhoneRail(page, "menu-phone");
+    await longPress(page, `[data-roster-bot-id="${bots.research}"]`);
     await expect(goalsItem(page, bots.research)).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));
     await captureScreenshot(page, testInfo, "fork-focus-goals-menu-phone");
@@ -122,8 +67,8 @@ test.describe("on a phone with the rail on", () => {
 
   // T-3242: releasing a press and hold is not also a tap on the bot.
   test("releasing a press and hold leaves the menu open on the current chat", async ({ page }) => {
-    const { bots, research } = await openPhoneRail(page, "menu-phone-release");
-    await longPress(page, research);
+    const { bots } = await openPhoneRail(page, "menu-phone-release");
+    await longPress(page, `[data-roster-bot-id="${bots.research}"]`);
     await expect(page.getByRole("menu")).toBeVisible();
     await expect(goalsItem(page, bots.research)).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/app/${bots.chief}$`));

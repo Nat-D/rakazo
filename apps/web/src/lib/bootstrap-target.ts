@@ -1,5 +1,7 @@
 import type { AppBootstrap } from "@rakazo/contracts";
 import { isReservedAppSegment } from "@rakazo/core";
+// fork: fork pages under /app (fork/fork-app-segments.ts)
+import { isForkAppSegment } from "../fork/fork-app-segments";
 
 export function initialBootstrapTarget(path: string, desktop: boolean) {
   const pathname = path.split(/[?#]/)[0] ?? "";
@@ -13,7 +15,8 @@ export function initialBootstrapTarget(path: string, desktop: boolean) {
 
 function botIdFromPath(pathname: string) {
   const segments = pathname.split("/");
-  if (isReservedAppSegment(segments[2] ?? "")) return undefined;
+  if (isReservedAppSegment(segments[2] ?? "") || isForkAppSegment(segments[2] ?? ""))
+    return undefined;
   return decoded(segments[2]);
 }
 
