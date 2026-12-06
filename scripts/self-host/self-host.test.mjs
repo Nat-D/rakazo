@@ -867,7 +867,8 @@ describe("T1: preflight refusals", { concurrency: 4 }, () => {
 
   // Pid-less listeners (ss shows no pid for processes of other users) on a colliding address are
   // still foreign; Tailscale Serve's tailnet-only listeners are covered in "T1: Tailscale Serve".
-  for (const addr of ["0.0.0.0", "127.0.0.1"]) {
+  // Wildcards ([::] and ss's "*" for a dual-stack bind) collide with 127.0.0.1 as 0.0.0.0 does.
+  for (const addr of ["0.0.0.0", "127.0.0.1", "[::]", "*"]) {
     test(`a pid-less listener on ${addr}:5173 is refused as foreign`, () =>
       withWorld({}, async (w) => {
         w.knob("foreign-pidless", addr);

@@ -42,15 +42,17 @@ test("auto-nudge controls appear once it is switched on", async ({ page }) => {
   await setUpBots(page, "auto");
   test.skip(!(await serverFocusEnabled(page)), "needs FORK_FOCUS_BOARD=on on the API");
   await page.goto("/app/focus");
-  await page.locator("[data-focus-auto-nudge]").click();
-  await expect(page.locator("[data-focus-auto-nudge]")).toBeChecked();
+  const autoNudge = page.locator("[data-focus-auto-nudge]");
+  await autoNudge.click();
+  // The switch and the pause menu show the new value while the save is still in flight, so the
+  // server is read until it has it, rather than once right after the click.
+  await expect
+    .poll(() => rpc<{ autoNudge: boolean; stallMinutes: number }>(page, "goals/nudgeSettings", {}))
+    .toMatchObject({ autoNudge: true, stallMinutes: 120 });
+  // The save is over (the switch is disabled while it is pending) and the refetch kept it on.
+  await expect(autoNudge).not.toHaveAttribute("data-disabled");
+  await expect(autoNudge).toBeChecked();
   await expect(page.locator("[data-focus-pause-menu]")).toBeVisible();
-  const settings = await rpc<{ autoNudge: boolean; stallMinutes: number }>(
-    page,
-    "goals/nudgeSettings",
-    {},
-  );
-  expect(settings).toMatchObject({ autoNudge: true, stallMinutes: 120 });
 });
 
 test("with the switch off nothing of nudges appears and the nudge RPC refuses", async ({
