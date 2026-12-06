@@ -1836,3 +1836,36 @@ One session plus the review gate.
   (`isOwnerStartedRun` false: non-owner messaging, `bot_message`)? (a) **Recommended:** no, same as
   `scratchpad_list` and `list_fleet`, and a Lead answering another bot's `message_bot` is a main use.
   (b) Yes, from the fork's handler wrapper (refuse in those runs), with no upstream change.
+
+## Post-build fixes
+
+### `/app/focus` undone when the bot list finished loading (PR #39, 6 Dec 2026)
+
+**Bug.** Clicking the Focus button sometimes opened the board and then put the first chat back a
+moment later. The URL went from `/app/focus` to `/app/<first bot>`. In this environment, the first
+`focus-board.spec.ts` test failed this way in about one run out of four.
+
+**Cause.** The shell reads the first segment under `/app` as the id of the bot whose chat it opens
+(`botIdFromPath` in `apps/web/src/lib/bootstrap-target.ts`). It skips only upstream's reserved
+segments, such as `board`. So `/app/focus` meant "the chat with bot `focus`". The Focus page loads
+lazily, and the shell stays mounted while the router switches pages. If the bot list finished loading
+in that window, the shell found no bot `focus` and "repaired" the route to the first chat, undoing
+the click.
+
+**Fix** (fork files, one upstream hook):
+
+- `apps/web/src/fork/fork-app-segments.ts` (new) has `isForkAppSegment`. It treats `focus` as a
+  page segment, not a bot id, exactly while the Focus route is registered: while the server's switch
+  is still unknown, and while it is on. With `FORK_FOCUS_BOARD` off, `/app/focus` is parsed as
+  upstream parses it, so the switch still defaults to upstream behaviour.
+- `apps/web/src/fork/focus/focus-switch.ts` (new) holds the client's copy of the switch, moved out
+  of `focus-state.ts` with no behaviour change. It has no dependencies, so startup route parsing can
+  read the switch without loading the query client.
+- Upstream hook: `apps/web/src/lib/bootstrap-target.ts` gets one marked import and one extra
+  condition (`|| isForkAppSegment(...)`) in `botIdFromPath`.
+
+**Tests.** `apps/web/src/fork/fork-app-segments.test.ts` (unit) checks that `/app/focus` is not read
+as a chat while the switch is unknown or on, and that it is with the switch off. The e2e
+`focus-board.spec.ts` test "the board lists goals worst first under their bots, with chips and
+pauses" clicks the Focus button and asserts the URL stays `/app/focus`. That is the test that used to
+fail when this race hit. `focus-switch-off.spec.ts` covers the switch-off path.
