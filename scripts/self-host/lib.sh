@@ -279,6 +279,28 @@ check_disk() {
 
 pid_in_unit() { grep -q "/$UNIT" "$PROC/$1/cgroup" 2>/dev/null; }
 comm_of() { cat "$PROC/$1/comm" 2>/dev/null || echo '?'; }
+# argv[0] of a process, from /proc/<pid>/cmdline (NUL-separated); empty when unreadable.
+argv0_of() { { tr '\0' '\n' <"$PROC/$1/cmdline" | sed -n 1p; } 2>/dev/null || true; }
+# 0 when the process is a Node.js runtime. Not by comm: Node names its main thread, so a live
+# node process has comm "MainThread" (T6). argv[0] is the node binary (node, node22, node.exe, or
+# a path to one, as process.execPath when dev-watch.mjs spawns tsx); the pnpm and sh wrappers
+# that share apps/worker as cwd are not node by this test.
+is_node_proc() {
+  local base exe
+  base=$(argv0_of "$1")
+  base=${base##*/}
+  [[ $base =~ ^node[0-9.]*(\.exe)?$ ]] && return 0
+  exe=$(readlink "$PROC/$1/exe" 2>/dev/null) || return 1
+  exe=${exe% (deleted)}
+  [[ ${exe##*/} =~ ^node[0-9.]*(\.exe)?$ ]]
+}
+# What the port listings print as a process's command: argv[0]'s basename, else comm.
+proc_name() {
+  local base
+  base=$(argv0_of "$1")
+  base=${base##*/}
+  if [[ -n $base ]]; then echo "$base"; else comm_of "$1"; fi
+}
 
 # "port pid address" for every listener on our ports that can collide with the stack; pid is -
 # when ss cannot see it. dev.mjs's portFree() binds only 127.0.0.1, so only loopback
@@ -306,7 +328,7 @@ foreign_listeners() {
   local port pid addr
   while read -r port pid addr; do
     [[ -n $port ]] || continue
-    if [[ $pid == - ]] || ! pid_in_unit "$pid"; then echo "$port $pid $(comm_of "$pid")"; fi
+    if [[ $pid == - ]] || ! pid_in_unit "$pid"; then echo "$port $pid $(proc_name "$pid")"; fi
   done < <(listeners)
 }
 
@@ -335,7 +357,7 @@ wait_ports_free() {
   fi
   [[ -z $(listeners) ]] && return 0
   say "still listening after the stop:"
-  listeners | while read -r port pid _; do say "  port $port pid $pid command $(comm_of "$pid")"; done
+  listeners | while read -r port pid _; do say "  port $port pid $pid command $(proc_name "$pid")"; done
   return 1
 }
 
@@ -344,7 +366,7 @@ wait_ports_free() {
 ports_free_for_start() {
   [[ -z $(listeners) ]] && return 0
   say "a port was taken after the stop, before the start:"
-  listeners | while read -r port pid _; do say "  port $port pid $pid command $(comm_of "$pid")"; done
+  listeners | while read -r port pid _; do say "  port $port pid $pid command $(proc_name "$pid")"; done
   return 1
 }
 
@@ -775,13 +797,17 @@ proc_start_ms() {
 }
 
 # "<in-unit yes|no> <pid> <start ms>" for node processes whose cwd is a checkout's apps/worker.
+# Node is told by argv[0] (is_node_proc), not comm, which is "MainThread" on a live VM (T6). The
+# cwd test comes first, so cmdline is read only for the few processes in an apps/worker. The sh
+# and pnpm wrappers in apps/worker are left out: the smoke test wants a node process that started
+# after the start, and a wrapper alone does not show the worker runs.
 worker_processes() {
   local dir pid cwd root_worker="$ROOT/apps/worker"
   for dir in "$PROC"/[0-9]*; do
     pid=${dir##*/}
-    [[ $(comm_of "$pid") == node* ]] || continue
     cwd=$(readlink -f "$dir/cwd" 2>/dev/null) || continue
     [[ $cwd == */apps/worker ]] || continue
+    is_node_proc "$pid" || continue
     if [[ $cwd == "$root_worker" ]] && pid_in_unit "$pid"; then
       echo "yes $pid $(proc_start_ms "$pid" || echo 0)"
     else

@@ -177,11 +177,22 @@ main() {
   new_count=$(comm -13 <(sort <<<"$old_folders") <(migrations_at "$NEW" | sort) | grep -c . || true)
   mapfile -t DUE_DEFERRED < <(due_at "$NEW")
   mapfile -t TRAP_DUE < <(due_at HEAD)
+  local applied_line=-1 applied_before=("${DB_APPLIED[@]}")
   if ((DB_FRESH)); then
     sum "migrations fresh database: every migration applies at the start"
   else
+    local deferred_new to_apply=()
+    deferred_new=$(deferred_at "$NEW")
+    # What the start applies: NEW's ordinary migrations not applied yet, then the due held ones.
+    for name in $(migrations_at "$NEW"); do
+      in_list "$name" "${DB_APPLIED[@]}" && continue
+      grep -qxF -- "$name" <<<"$deferred_new" && continue
+      to_apply+=("$name")
+    done
+    for name in "${DUE_DEFERRED[@]}"; do to_apply+=("$name (held by an earlier run)"); done
     sum "migrations $new_count new; held back: $(csv "${NEW_DEFERRED[@]}") (applies at the next start of any kind)"
-    sum "           applied now: $(csv "${DUE_DEFERRED[@]}") (held by an earlier run)"
+    applied_line=${#SUMMARY[@]}
+    sum "           applies at start: $(csv "${to_apply[@]}") (plan before the stop)"
   fi
 
   if [[ $OLD == "$NEW" ]] && ((${#DUE_DEFERRED[@]})) && ((!apply_deferred)); then
@@ -273,7 +284,16 @@ main() {
   esac
 
   local rows_before=$DB_APPLIED_COUNT
-  if db_status; then sum "prisma     _prisma_migrations applied rows: $rows_before before, $DB_APPLIED_COUNT after"; fi
+  if db_status; then
+    sum "prisma     _prisma_migrations applied rows: $rows_before before, $DB_APPLIED_COUNT after"
+    if ((applied_line >= 0)); then
+      local applied_now=()
+      for name in "${DB_APPLIED[@]}"; do
+        in_list "$name" "${applied_before[@]}" || applied_now+=("$name")
+      done
+      SUMMARY[applied_line]="           applied at start: $(csv "${applied_now[@]}") (_prisma_migrations after the start)"
+    fi
+  fi
   rm -f "$STATE/rolled-back" "$STATE/down-since"
   write_state "$STATE/last-run" "run=$RUN_ID" "old=$OLD" "new=$NEW" "backup=$BACKUP_PATH" \
     "held=$(csv "${NEW_DEFERRED[@]}")" "status=ok"
