@@ -216,7 +216,7 @@ connection strings.
    - Running as `ubuntu`, from `/home/ubuntu/rakazo`. `RAKAZO_UPDATE_ROOT` overrides the root for
      tests.
    - Exclusive lock: `flock -n ~/.local/state/rakazo-update/lock`, shared with `rollback-vm.sh`.
-   - `systemctl --user` works. When started through `lxc exec rakazo -- sudo -u ubuntu -i`, set
+   - `systemctl --user` works. When started through `lxc exec rakazo -- su -l ubuntu -c '...'` (not `sudo -u ubuntu -i`, section 11 T6), set
      `XDG_RUNTIME_DIR=/run/user/$(id -u)` if unset, then check `systemctl --user cat rakazo.service`.
    - **Unit shape matches the config** (`~/.config/rakazo-update.conf`, written from P2): the
      unit's `ExecStart*` lines and `EnvironmentFile=` names (not values) hash to the value
@@ -1001,6 +1001,9 @@ T4 and T5 run in the test lane, T6 and T7 on the VM.
      VM of the same size (section 13).
 - **T6, first live run (Nat), only after P1–P4.** Nat runs `update-vm.sh`, reads the summary, and
   opens the app on the phone. This is the deploy. No session does it.
+  Command: the README's "Run an update". The first attempt, 2026-12-06, used `sudo -u ubuntu -i bash -c`,
+  which expanded `$d` and `$f` early (`bash: line 1: /: Is a directory` x5): exit 1 before the
+  script ran, nothing changed.
 - **T7, rollback drill (Nat, optional).** `rollback-vm.sh` right after T6, then `update-vm.sh
   --allow-rolled-back` again (T6's commit is still `origin/main`). The rollback forgets anything T6
   held back, and the re-update holds it back again (section 7.2).

@@ -67,15 +67,30 @@ dump in step 5.
 
 ## Run an update
 
-Inside the VM, as `ubuntu`:
+From emilion, as `nat`, paste this as is. It runs the scripts from `origin/main`, not from the
+old checkout:
+
+```sh
+lxc exec rakazo -- su -l ubuntu -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); . ~/.nvm/nvm.sh >/dev/null && cd ~/rakazo && git fetch -q origin main && d=$(mktemp -d) && for f in update-vm.sh rollback-vm.sh lib.sh smoke-dev.mjs env-probe.mjs; do git show origin/main:scripts/self-host/$f > "$d/$f"; done && bash "$d/update-vm.sh"; echo "exit=$?"'
+```
+
+- `su -l ubuntu -c`, not `sudo -u ubuntu -i bash -c '...'`: `sudo -i` hands the command to the
+  login shell, which expands `$d` and `$f` too early (empty), so every redirect becomes `> /` and
+  you get `bash: line 1: /: Is a directory` and exit=1 before the script starts (seen 2026-12-06;
+  nothing changed on the VM).
+- nvm is sourced because `node` is not on `PATH` in a non-interactive login shell.
+- The scripts come from `origin/main` because `update-vm.sh` copies itself from the old checkout,
+  which can lack fixes the update brings in (the first live run's checkout predated #32).
+
+For someone already in an interactive `ubuntu` shell on the VM, whose checkout's scripts are
+current, the plain form works:
 
 ```sh
 ~/rakazo/scripts/self-host/update-vm.sh
 ```
 
-When it is started through `lxc exec rakazo -- sudo -u ubuntu -i`, it sets `XDG_RUNTIME_DIR`
-itself. It copies itself to `~/.local/state/rakazo-update/run-<stamp>/` and runs from there, so
-an update runs the script version from the old commit. What it does (plan section 3.1):
+The script sets `XDG_RUNTIME_DIR` itself if unset (the export above is belt and braces). It copies itself to `~/.local/state/rakazo-update/run-<stamp>/` and runs from there, so
+an update run from the checkout uses the script version of the old commit. What it does (plan section 3.1):
 
 1. Preflight, nothing changed: lock, unit shape, backend and settings, `main` (or a hand-detached
    `HEAD` that main leads to), origin URL, no tracked changes, no foreign listener on 5173, 3100 or
@@ -147,6 +162,14 @@ canary is not a failure: the checkout (after a rollback, an older one) does not 
 that Rakazo is broken; check the web app on the phone before acting on it.
 
 ## Rollback (code only)
+
+From emilion, the same form as the update (swap the script name; add its flags after `bash "$d/rollback-vm.sh"`):
+
+```sh
+lxc exec rakazo -- su -l ubuntu -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); . ~/.nvm/nvm.sh >/dev/null && cd ~/rakazo && git fetch -q origin main && d=$(mktemp -d) && for f in update-vm.sh rollback-vm.sh lib.sh smoke-dev.mjs env-probe.mjs; do git show origin/main:scripts/self-host/$f > "$d/$f"; done && bash "$d/rollback-vm.sh"; echo "exit=$?"'
+```
+
+In an interactive `ubuntu` shell:
 
 ```sh
 ~/rakazo/scripts/self-host/rollback-vm.sh            # to the commit the last update started from
