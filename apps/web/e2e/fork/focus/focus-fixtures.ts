@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Locator, Page, Route } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { activeBotId, completeOnboarding, rpc, signup } from "../../helpers/helpers";
@@ -41,7 +42,12 @@ export type FocusBots = { chief: string; research: string };
 
 export async function setUpBots(page: Page, label: string): Promise<FocusBots> {
   await prepareOnboarding(page);
-  await signup(page, `focus-${label}-${Date.now()}@rakazo.test`, "password12", "Focus Test");
+  await signup(
+    page,
+    `focus-${label}-${Date.now()}-${randomUUID().slice(0, 8)}@rakazo.test`,
+    "password12",
+    "Focus Test",
+  );
   await completeOnboarding(page);
   const chief = activeBotId(page);
   const research = (

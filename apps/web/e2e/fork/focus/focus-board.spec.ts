@@ -20,6 +20,7 @@ test("the board lists goals worst first under their bots, with chips and pauses"
   page,
 }, testInfo) => {
   const bots = await setUpBots(page, "board");
+  test.skip(!(await serverFocusEnabled(page)), "needs FORK_FOCUS_BOARD=on on the API");
   const { pauses } = await mockGoals(page, bots);
   await page.goto(`/app/${bots.chief}`);
   await page.locator("[data-fork-focus-button]").click();
@@ -76,6 +77,7 @@ test("the badge sits on the avatar in the list and the mini rail, the rail's Foc
   page,
 }, testInfo) => {
   const bots = await setUpBots(page, "badge");
+  test.skip(!(await serverFocusEnabled(page)), "needs FORK_FOCUS_BOARD=on on the API");
   await mockGoals(page, bots);
   await rpc(page, "threads/markUnread", { botId: bots.research });
   await page.goto(`/app/${bots.chief}`);
@@ -136,6 +138,7 @@ test.describe("at 768 px", () => {
     page,
   }) => {
     const bots = await setUpBots(page, "768");
+    test.skip(!(await serverFocusEnabled(page)), "needs FORK_FOCUS_BOARD=on on the API");
     await mockGoals(page, bots);
     await page.goto(`/app/${bots.chief}`);
     await page.getByTestId("minimize-bots-sidebar").click();

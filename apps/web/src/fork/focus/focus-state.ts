@@ -4,34 +4,11 @@ import { summarizeGoalMarks } from "@rakazo/core/fork";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { useSpaceQueries } from "../../lib/query/query";
-
-/**
- * The server's Focus board switch as the app last read it: undefined until `goals.summary`
- * answers. The routes read it outside the query provider, so it is kept here as well.
- */
-let focusEnabled: boolean | undefined;
-const listeners = new Set<() => void>();
-
-function setFocusEnabled(next: boolean) {
-  if (focusEnabled === next) return;
-  focusEnabled = next;
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+import { getFocusEnabled, setFocusEnabled, subscribeFocusEnabled } from "./focus-switch";
 
 /** The switch for code above the query provider (the routes). */
 export function useFocusEnabledSnapshot(): boolean | undefined {
-  return useSyncExternalStore(
-    subscribe,
-    () => focusEnabled,
-    () => undefined,
-  );
+  return useSyncExternalStore(subscribeFocusEnabled, getFocusEnabled, () => undefined);
 }
 
 const NO_BOTS: GoalsSummaryOutput["bots"] = [];

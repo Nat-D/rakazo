@@ -29,7 +29,10 @@ if tailnet_serve; then
   echo "LISTEN 0 4096 [fd7a:115c:a1e0::f339:7e73]%tailscale0:5173 [::]:*"
 fi
 if knob foreign-pidless; then
-  echo "LISTEN 0 511 $(knob_value foreign-pidless):5173 0.0.0.0:*"
+  # The peer column follows the family, as ss prints it: [::]:* for an IPv6 or dual-stack bind.
+  addr=$(knob_value foreign-pidless)
+  if [[ $addr == 0.0.0.0 || $addr == 127.* ]]; then peer=0.0.0.0:*; else peer=[::]:*; fi
+  echo "LISTEN 0 511 $addr:5173 $peer"
 fi
 if knob foreign; then line 127.0.0.1 5173 999; fi
 if knob foreign-after-stop && [[ $(unit_state) != active ]]; then line 127.0.0.1 5173 999; fi
