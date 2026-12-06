@@ -14,6 +14,23 @@ elif [[ $(unit_state) == active ]]; then
 elif knob linger-after-stop && [[ ! -e $SHIM_STATE/killed ]]; then
   line 127.0.0.1 5173 101
 fi
+# Value "" = always; "after-stop" = once the unit was stopped; "after-start" = once it was started.
+tailnet_serve() {
+  knob tailnet-serve || return 1
+  case $(knob_value tailnet-serve) in
+    after-stop) grep -q "systemctl --user stop" "$SHIM_STATE/calls.log" 2>/dev/null ;;
+    after-start) [[ $(cat "$SHIM_STATE/starts" 2>/dev/null || echo 0) -gt 0 ]] ;;
+    *) true ;;
+  esac
+}
+if tailnet_serve; then
+  # Tailscale Serve: tailscaled listens on the tailnet addresses; ss shows no pid to this user.
+  echo "LISTEN 0 4096 100.117.126.114%tailscale0:5173 0.0.0.0:*"
+  echo "LISTEN 0 4096 [fd7a:115c:a1e0::f339:7e73]%tailscale0:5173 [::]:*"
+fi
+if knob foreign-pidless; then
+  echo "LISTEN 0 511 $(knob_value foreign-pidless):5173 0.0.0.0:*"
+fi
 if knob foreign; then line 127.0.0.1 5173 999; fi
 if knob foreign-after-stop && [[ $(unit_state) != active ]]; then line 127.0.0.1 5173 999; fi
 exit 0
