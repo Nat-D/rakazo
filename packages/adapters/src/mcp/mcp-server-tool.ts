@@ -4,6 +4,8 @@ import { deriveMcpSlug } from "@rakazo/core";
 import type { McpServer } from "@rakazo/db";
 import { availableInSpace, isUniqueViolation, organizationServerAt } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+// fork: MCP client ID setup
+import { forkMcpToolOAuthClient } from "../fork/mcp/fork-mcp-oauth-client-args.js";
 import { toStringRecord } from "../memory/memory-provider-factory.js";
 import { persistMessageInTransaction, runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
@@ -178,7 +180,11 @@ export async function addMcpServerFromTool(
   const shared = await organizationServerAt(deps.prisma, run, parsed.endpoint);
   if (shared)
     return { error: `Your organization already added this MCP server as "${shared.name}".` };
-  const credentialBlob = buildMcpCredentialBlob(parsed);
+  // fork: MCP client ID setup
+  const credentialBlob = buildMcpCredentialBlob({
+    ...parsed,
+    oauthClient: forkMcpToolOAuthClient(args),
+  });
   let storedCredential: { id: string; ciphertext: string } | null = null;
   if (credentialBlob) {
     storedCredential = await deps.secretStore.put(credentialBlob, {

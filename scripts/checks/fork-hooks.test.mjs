@@ -100,6 +100,14 @@ const HOOKS = [
     "packages/adapters/src/runs/turn/tool-step-outcomes.test.ts",
     /^\s*goal_nudge: false, \/\/ fork: focus board$/m,
   ],
+  // MCP client ID setup.
+  ["packages/adapters/src/mcp/mcp-server-tool.ts", /oauthClient: forkMcpToolOAuthClient\(args\),/],
+  ["apps/web/src/pages/shell/chat/message-cards.tsx", /clientSetup\.offer\(err\);/],
+  [
+    "apps/web/src/pages/shell/chat/message-cards.tsx",
+    /\{clientSetup\.form\(\(\) => void authorize\(\)\)/,
+  ],
+  ["apps/web/src/pages/shell/chat/message-cards.tsx", /hidden=\{clientSetup\.open\}/],
 ];
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");

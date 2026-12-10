@@ -1,6 +1,7 @@
 import { oc } from "@orpc/contract";
 import * as z from "zod";
 import { Id, IsoDate } from "../../ids.js";
+import { forkMcpRpc } from "../mcp/fork-mcp-rpc.js";
 import { GoalNudgeStateSchema, goalNudgeRpc } from "./goal-nudges.js";
 
 /** A goal's status, worst first (docs/plans/focus-board.md, "2. Goal status read model"). */
@@ -151,4 +152,5 @@ export const forkRpc = {
     clearWaitingOnNat: oc.input(z.object({ itemId: Id })).output(z.object({ ok: z.literal(true) })),
     ...goalNudgeRpc,
   },
+  ...forkMcpRpc,
 };

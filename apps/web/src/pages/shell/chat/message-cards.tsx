@@ -9,6 +9,8 @@ import { useEffect, useRef, useState } from "react";
 import { BuiCard, SuccessPop } from "../../../components/ai/primitives";
 import { ErrorNotice } from "../../../components/ErrorNotice";
 import { OptionRow } from "../../../components/messages/OptionRow";
+// fork: MCP client ID setup
+import { useForkMcpClientSetup } from "../../../fork/mcp/fork-mcp-client-setup";
 import { connectMcpOauth } from "../../../lib/integrations/mcp-connect";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { chartViewport } from "../../../lib/pages/chart-viewport";
@@ -362,6 +364,7 @@ export function McpApprovalCard({
   const [localStatus, setLocalStatus] = useState<McpApprovalState>("pending");
   const [error, setError] = useState<ErrorDetails | null>(null);
   const [busy, setBusy] = useState(false);
+  const clientSetup = useForkMcpClientSetup(serverId); // fork: MCP client ID setup
   // A removal repaints the block to pending. Drop an in-session connected
   // override so the card does not keep the old decision.
   useEffect(() => {
@@ -397,6 +400,7 @@ export function McpApprovalCard({
       await client.mcp.assignments.approve({ botId, serverId, threadId, messageId });
       setLocalStatus("connected");
     } catch (err) {
+      clientSetup.offer(err); // fork: MCP client ID setup
       setError(errorDetails(err, t`Could not approve this server`));
       setLocalStatus("pending");
     } finally {
@@ -445,7 +449,8 @@ export function McpApprovalCard({
               <ErrorNotice error={error} />
             </div>
           ) : null}
-          <div className="mt-3 flex flex-wrap gap-2">
+          {clientSetup.form(() => void authorize()) /* fork: MCP client ID setup */}
+          <div className="mt-3 flex flex-wrap gap-2" hidden={clientSetup.open}>
             <Button disabled={state !== "pending" || busy} onClick={() => void authorize()}>
               {state === "connecting" ? t`Connecting…` : needsOAuth ? t`Authorize` : t`Approve`}
             </Button>
