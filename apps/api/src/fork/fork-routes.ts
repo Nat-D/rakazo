@@ -111,6 +111,11 @@ export function forkRoutes(ctx: Pick<RouterContext, "deps" | "authed">, env: Env
   const { deps, authed } = ctx;
   const enabled = () => readForkEnv(env).focusBoard;
   return {
+    forkMcp: {
+      clientSetup: authed.forkMcp.clientSetup.handler(async () => ({
+        enabled: readForkEnv(env).mcpClientSetup,
+      })),
+    },
     goals: {
       list: authed.goals.list.handler(async ({ context, input }) => {
         if (!enabled()) throw new FocusBoardOffError();
