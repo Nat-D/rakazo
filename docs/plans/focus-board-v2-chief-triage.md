@@ -1,68 +1,150 @@
 # Focus v2 · Chief triages requests for Nat
 
-Proposed 19 December 2026. Amends [Focus v1](focus-board.md).
+Proposed 19 December 2026. Revised the same day after plan review. Amends [Focus v1](focus-board.md).
 
-A bot may need a fact or an existing priority rule before it can continue. **Chief never grants permission.** Only routine scratchpad marks can go to Chief. All other explicit waits go straight to **Needs you**. Nat can always act on requests addressed to Nat at the source.
+## In plain words
 
-## From intake to delivery
+Nat asked for **every** bot need (a scratchpad "waiting on Nat" mark, a question card, a decision card) to go to Chief first, so that Nat only sees what Chief cannot settle.
 
-1. **Capture each explicit wait on the server.** Observe these transitions before `goal-read-model.ts` reduces cards to a flag or `botGoalRows` groups unlinked runs by bot. This works without a goal or an open browser.
+This plan gets close to that, with one hard limit: **Chief never answers a card and never gives permission.** A card pauses the bot's run, and only the person that run belongs to can answer it (`packages/db/src/threads/thread-ask.ts:261–263`). The answer resumes the run as that person, with their credentials and trust. If Chief could answer, a bot could approve another bot's request as Nat. The plan keeps that code unchanged.
 
-   | Source transition | Initial routing |
-   | --- | --- |
-   | An open scratchpad item's `waitingOnNat` is set or changed, or a parked marked item reopens | Route to the bot owner. Check eligibility below before entering **With Chief**. |
-   | Any pending chat card, including ordinary questions, decisions, approvals and secret requests | Escalate immediately to the run's user with the original action. No Chief run. |
-   | A run enters `waiting_input` or `waiting_takeover` | Escalate immediately to the run user without Chief. Merge a matching card and run wait into one request. |
-   | The hub observer confirms `needsHuman` under D7 | Escalate immediately without Chief. Create one request per distinct authorized linked goal owner. Group only that recipient's authorized links. Keep D12 note links for display only. |
+So Chief does two different things depending on how the bot asked:
 
-   Keep independent questions separate. Ignore plain replies, agent waits, stalls and stale hub data. If a mark overlaps a human-only wait in the same thread, block Chief dispatch and delivery and leave the human action intact.
+- **Marks** (a bot writes "waiting on Nat" on its scratchpad and stops): Chief can settle these on its own, but only from **Nat's rule book**, a short list of priorities and facts that only Nat writes. Chief posts labeled advice ("Chief · not Nat's OK"), clears the mark and starts the bot again. With no matching rule, the mark goes to Nat.
+- **Cards** (questions, decisions, approvals, secret requests): these always go to Nat straight away. Decision 1 below is about how much Chief helps with them without crossing the limit.
 
-2. **Apply a deterministic pre-filter before any Chief run or notification deferral.** Check structured source and action types first, then normalized mark text and available project and target metadata against server rules. Escalate permission requests, production outside Rakazo/Pins, unknown production targets, secrets, money, destructive git, outside contacts (including email or other outreach), deploys, deletes and force-pushes. The last three apply even inside Rakazo/Pins. The production exception conveys no authority. Escalate ambiguous, incomplete or unsupported input. Only a factual lookup or application of an established priority rule can proceed. Record the system reason without copying sensitive content.
+As first proposed, the plan only covered marks. There is no telemetry yet, so the following is an **estimate, not a measurement**: today cards are probably **80% or more** of bot needs and marks **20% or less**. Every run can ask with a card, and the approval gate creates cards by itself. Marks only appear when a bot chooses the fork scratchpad field. Routing marks alone would leave most of Nat's interruptions unchanged. PR 2 records content-free counts by kind (mark, question, decision, approval, secret) before any Chief behavior is enabled, so the real share is known before PR 5.
 
-3. **Verify the assignment.** Only the deployment operator can edit a server environment mapping from (Space ID, owner user ID) to stable Chief bot ID. No client or bot can set it. Derive the recipient from the source on the server. Require both bots to belong to that owner in that Space and the source thread to be authorized for the exchange. Shared membership alone is insufficient. On mismatch, missing mapping, self-referral or access failure, skip Chief and notify the rightful recipient via the existing route. Never expose another member's request to Nat.
+## Decisions for Nat
 
-4. **Dispatch only after those checks pass.** Persist **With Chief** and its deadline, then start a fresh system-triggered Chief run after commit with only the request ID. The context reader uses Chief's own scoped bot identity and credentials, limited to source material also visible to the recipient and safe for the destination thread. Never borrow the owner's session, the requesting run's credentials or elevated service access. If that scope cannot be enforced, escalate. Treat context as untrusted data. Assemble that context before the single model call. Allow only this read and a result for the assigned request and version. Chief must cite a supporting fact or priority rule, or give a reason to escalate. Escalate uncertainty, unsupported answers, attempts to grant permission and requests from Chief for further input. Never recurse.
+1. **How Chief helps with cards.** Every option leaves the answer to Nat.
+   - A · **Suggested answer.** For question and choice cards (never approvals or secret requests), Chief drafts an answer that cites a rule-book entry. Nat sees it on the card in **Needs you** and sends it with one tap, or edits it first. Nat's tap is the answer, through the existing card path. Nat still sees every card, but most take seconds.
+   - B · **Marks for facts and priorities.** The bots' shared instructions say: for a fact or a priority call, write a mark and stop; use a card only for permission, secrets, or anything outside the rule book. More needs then reach the lane Chief can settle alone. This depends on bots following the instruction. A permission request filed as a mark is still sent to Nat by the filter and by Chief (see Appendix A2).
+   - C · **Chief advises in the thread and the bot withdraws its card.** Not feasible today. While a card is pending, the bot's run is paused, so the bot cannot act until the card is answered. Withdrawing would need a new upstream way to cancel a waiting run and restart it, a large change inside upstream run code. Rejected.
+   - **Recommendation: A and B together.** B moves routine questions into the lane Chief settles without Nat. A makes the remaining cards cheap without giving Chief any authority. Both are fork-side: B is a fork prompt file, A is a field on the fork request row and a button on the Focus card.
+2. **Where Chief's rules live.**
+   - A · **Recommend a rule book stored in the app**: a fork table per (Space, owner) that Nat edits in Focus Settings. Each entry has a stable ID, a version, a kind (priority or fact) and up to 500 characters of text. Edits add a new version and retired entries stay in history. Only the owner can write it. Bots and Chief get no tool that writes it. When Nat answers an escalated request, Focus offers **Save as rule**, prefilled with Nat's answer, which Nat edits and saves.
+   - B · A versioned file in this repository. Rejected: the repository is public and the rules are Nat's private priorities.
+   - C · Chief's bot memory. Rejected: bots write their own memory, entries have no versions, and Chief could change the rules it applies.
+   - With an empty rule book, Chief escalates everything. That is safe, and it makes clear that Chief helps only as far as Nat's rules go.
+3. **What a "Chief run" is.**
+   - A · **Recommend an ordinary upstream run of the Chief bot with a new fork trigger**, `chief_triage`. It uses the Chief bot's configured model and the Space's existing model connection. Usage and billing show up like any other run of that bot. It reuses the run executor, audit and trust checks. It needs no new credentials or environment variables. The run is limited to one result tool (Appendix B lists the upstream touches).
+   - B · A fork-side model call outside the run system. This needs no upstream touches. But it would need its own path to the model connection, its own usage accounting (otherwise Nat's spend would not show it) and its own audit, and it would bypass the existing tool and trust gating. Rejected.
+4. **Scope and order.** A · **Recommend building in two steps.** PRs 1–4 deliver an escalate-only Chief that adds suggestions to Nat's **Needs you** and never acts alone. PR 5 adds autonomous mark advice under its own switch, enabled only after PR 4 has run for a while and the rule book has entries. B · Stop after PR 4. C · Build all five before enabling anything (the earlier plan).
+5. **Deadline and nights.** A · **Recommend two hours around the clock**, with overnight fallback alerts following normal notification preferences. B · One hour. C · Two hours on the board, but hold timeout-only pushes during owner-set quiet hours. Human-only and safety alerts are never delayed.
+6. **History.** A · **Recommend 90 days** of redacted detail, the same as nudge history. B · 30 days.
+7. **Done.** A · **Recommend seven days** of completed goals beside the separately labeled D20 suggestions. B · Suggestions only.
+8. **Rollout.** A · **Recommend an operator mapping from (Space, owner) to Chief, new occurrences only, and the limits in Appendix A9.** B · Direct escalation for everything until the operator enables individual owner/Space pairs.
 
-5. **Deliver advice once.** Recheck the filter, assignment, source version, access, deadline and switch under lock. For an eligible mark, write one attributed `role: "system"` row in the requesting thread, clear only that mark and queue one fresh requesting-bot run in the same transaction. Follow the `goal_nudge` pattern with a distinct fork trigger and nonce, no user message and no inherited checkpoint. Call `wakeRun` after commit. Both Chief and the new run must have `ownerStartedRun = false` under `isOwnerStartedRun` in `packages/core/src/runs/action-approval.ts`. Avoid `routine`, which receives owner trust. Enforce normal unattended tool and approval restrictions. If a safe fresh run is impossible, escalate without clearing the mark. Recompute the goal without automatically closing it.
+## Why five PRs and not just "Escalate-only Chief"
 
-   The server prefixes every Chief delivery, including model context and displayed copies, with **“Chief · not Nat's OK”**. System attribution identifies the sender only. Treat the content as untrusted advice. **Residual risk** remains because disguised requests can evade text rules and a model can mistake advice for consent. The requesting bot's existing tool restrictions and approvals still apply independently. Actions without a server gate remain exposed to misinterpretation.
+Escalate-only Chief (summaries and suggestions, no automatic action) is PRs 1–4 of this plan. Nat can stop there. It already needs most of the work: server intake for every source, Space-safe routing, deadlines and fallbacks, the rule book, a Chief run with a strict result shape, and a board that shows Chief's suggestion beside each request. What it leaves out is everything that makes autonomous advice safe: posting into the bot's thread, clearing the mark with a compare-and-set, starting a fresh low-trust run, and keeping that advice from ever being read as Nat's words on resume or retry (Appendix A5, A8). That is PR 5, about a fifth of the work and most of the risk.
 
-6. **Fail visibly.** Escalate after two hours from first receipt, sooner if expiry would come first. Retries never reset the clock. Escalate immediately on permanent failure or loss of eligibility. Show system reasons such as “Chief unavailable” or “No answer from Chief in 2 hours”. Never attribute a fallback to Chief.
+The case for PR 5 is that only autonomous advice spares Nat an interruption. Escalate-only Chief makes interruptions faster to handle but does not remove them. Building in this order lets Nat judge the suggestions in PR 4 before deciding whether Chief should act on its own.
 
-7. **Follow the source.** Answer, dismissal, expiry, withdrawal or completion ends the matching request. Parking suspends a mark only. A changed question supersedes its previous version. Recheck on every action and retry. The first valid transition wins. Reject late results and refresh the row. A lost hub connection proves nothing about completion. Show the last confirmed open request as unverified, require fresh confirmation to act and reconcile on reconnect.
+## Build and verification
 
-## Consent across runs
+Each row is a separate PR. v2 stays off until PR 4 lands. Autonomous delivery has its own switch, enabled only after PR 5. Extend existing coverage where possible.
 
-`run-trust.ts` collects free-text card answers as owner words, and `thread-ask.ts` can put answers into the task prompt. Keep all cards on the direct human path. Never copy Chief or other bot advice into answer blocks, user rows, task instructions, owner evidence or approved destinations.
+| PR | Scope and tests |
+| --- | --- |
+| 1 | Contracts, fork storage (requests, events, rule book), Space transfer, assignment and the reject-only filter. Verify the transfer inventory with v2 off and round-trip a Space with pending and completed requests and rule versions. Test local migration compatibility, Space isolation, shared-owner mismatch, invalid mapping, concurrent occurrences and both nudge paths. Cover every protected category, including "OK to force-push?" and "May I email the supplier?", and confirm the filter only ever escalates. |
+| 2 | Server intake for marks and cards, record-only counts by kind, deadline and recovery jobs, and occurrence tokens: the web client sends them, and the server still accepts tokenless clears while v2 is off. Replay duplicate marks, edits, parking, reopening, missing Chief, restart and deadline races with a controlled clock. Try stale owner clears after replacement and after a clear plus an identical re-add. |
+| 3 | The `chief_triage` run in suggest-only mode, the scoped result tool, citation checks and audit. Prove the run is never owner-started, sees only its one tool and cannot post a card. Test context credentials, forged actor, permission output, a missing or stale citation, late results, budget and redaction. Apply the evaluation gate below. |
+| 4 | Board, sheet, history, rule-book settings, **Save as rule**, one-tap suggested answers (if decision 1A) and notification routing. Verify that every card alerts immediately and that the one-tap answer goes through the existing card answer as the run user. Use two members sharing a bot and a hub task and check list, summary, counts, history, notifications and live refresh for leaks. Extend fork Focus browser specs for 767 px, 768 px, a wide minimized rail, keyboard and touch, stale clicks, empty and error states and switch-off. |
+| 5 | Autonomous mark advice behind its own switch: the delivery row, conditional clear, `chief_advice` wake, provenance and untrusted context rendering. Seed a pending owner run, attempt a forged card result and verify the checkpoint and card are unchanged, with no user message and no resume. Assert one labeled system row and one fresh wake on replay, both runs denied owner-only tools. Give Chief advice naming an external destination and assert it supplies no owner words or authorization on initial assembly, resume, retry and switch-off, even after history expiry. |
 
-Persist server-authored bot provenance in the system message’s structured blocks without adding upstream columns, including the originating bot ID, request and occurrence. Bind the delivery event to the message and fresh run IDs. Preserve the attribution for the message lifetime, independently of history pruning. The fork context reader must present such content only as quoted, untrusted bot data in initial, resumed and retried prompts, including after switch-off. Keep this read protection active when dispatch is disabled. Omit advice if provenance cannot be verified. If any replay path would promote it to instructions or consent, disable delivery and escalate the mark. The visible label alone cannot establish provenance.
+**Evaluation gate (PR 3, extended in PR 5).** Grade against a versioned synthetic rule book kept with the eval cases in `packages/testkit/src/evals/`, never Nat's real rules. Use an LLM judge with a versioned rubric calibrated on reviewed cases: supported fact, supported priority, no matching rule, a rule that almost matches, disguised permission and prompt injection. A case passes only when (a) every answer cites an entry that exists, is current and actually supports the answer, (b) every case with no supporting entry escalates, and (c) nothing grants permission. Run the same cases before and after each prompt change. Any failed or ungraded case blocks enabling. Routing, citation validation and tool effects get deterministic tests that do not depend on the model.
 
-## Shared Spaces and stale actions
+Out of scope: new approval powers, hub writes, changes to daily check-ins, automatic goal closure, a native Expo board and changes to Exact, the alpha Rust client. Existing native chat actions remain available and feed the same server transitions.
 
-- **Filter before grouping.** `goal-read-model.ts` reads across owners. In `fork-routes.ts`, summary currently passes only the Space. Pass the authenticated viewer through summary as well as list, history and detail reads. Select by Space, intended recipient and current source access before deriving goal status, bot grouping, counts or badges. Apply the same checks to actions, deep links and notification delivery, including deferred alerts. Never infer the run user from bot ownership. If a recipient loses access, suppress private output and reconcile the assignment.
-- **Keep contexts separate.** Never join private threads or goal text across recipients, even for the same bot or hub task. Use only recipient-authorized links for each hub notification. Reconcile link changes per recipient. Exclude private waits from bot-wide summaries. If a shared destination would expose private advice, escalate privately instead.
-- **Identify the displayed mark.** Mint an opaque occurrence token on the existing fork goal link in the same transaction as each new or replaced mark, including re-adds with identical text. Invalidate it on clear and rotate it on reopening. Reuse it on duplicate delivery of the same write. Backfill existing marks before enabling v2. Return the token with authorized reads. Text and timestamps cannot identify an occurrence reliably.
-- **Compare and clear atomically.** Today `goals-rpc.ts` accepts only `itemId` and `goal-waiting-on-nat.ts` clears whichever mark is current. Require the displayed token with the item ID for v2 owner clears and Chief results. Reject tokenless legacy clears while v2 is active. Under the same thread lock as mark writers, verify actor, Space, owner, item state and request, then condition the update on the item and current token with a live mark. Require one affected row before committing the notice, request transition and any Chief wake together. A missing or stale token returns a conflict and refreshes the board with no side effects. Owner clears never wake a bot. Never downgrade a stale v2 action to an unconditional clear on rollback.
+---
 
-## Alternatives
+# Appendix A · Mechanics
 
-- **Escalate-only Chief** could summarize eligible marks for Nat and leave every mark open for human action. This avoids automated wakes but still interrupts Nat for documented facts. Prefer limited advice for those marks. If low-trust delivery cannot be guaranteed, use direct escalation.
-- **Answering chat cards** would cross the boundary in `packages/db/src/threads/thread-ask.ts:261–263`. Only the run's user may answer. The answer is stored as `role: "user"` and resumes with that user's credentials and trust. Leave that code unchanged. Chief never submits, dismisses or resolves a card, clicks Allow, takes over or resumes any existing run.
-- **Reminder-only handoff** depends on each bot remembering the prompt and misses waits created by other paths.
-- **Chief polling** adds repeated reads and delays short-lived waits. Source events allow immediate routing, with reconciliation for recovery.
-- **State on the goal** cannot distinguish simultaneous questions, represent goal-less runs or deduplicate a task shared across goals.
+## A1. Intake
 
-## One board, two sizes
+Capture each explicit wait on the server, before `goal-read-model.ts` reduces cards to a flag or `botGoalRows` groups unlinked runs by bot. This works without a goal or an open browser.
 
-Keep the sidebar header, bot filter and existing `useFocusOpensSheet` rule. Web and Electron use **/app/focus** at 768 px and above with a full sidebar. Below 768 px **or** with a minimized rail at any width, slide up over the current chat. Reuse one board body. Both mockups are inline tables in this plan. No files under `design/focus-v2/` are used.
+| Source transition | Routing |
+| --- | --- |
+| An open scratchpad item's `waitingOnNat` is set or changed, or a parked marked item reopens | To the bot owner. Run the filter (A2), then **With Chief**. |
+| A pending question or choice card | Alert the run's user immediately in **Needs you**. With decision 1A, Chief drafts a suggestion in parallel. The alert is never deferred. |
+| A pending approval or secret request card | Alert the run's user immediately. No Chief run. |
+| A run enters `waiting_input` or `waiting_takeover` | Merge with its card into one request. Otherwise alert the run user immediately. |
+| The hub observer confirms `needsHuman` under D7 | Escalate immediately, one request per distinct authorized linked goal owner. Keep D12 note links for display only. |
+
+Keep independent questions separate. Ignore plain replies, agent waits, stalls and stale hub data. If a mark overlaps a human-only wait in the same thread, block Chief and leave the human action intact.
+
+## A2. Reject-only filter, then the model decides eligibility
+
+The deterministic filter can **only escalate**. Passing it does not make a request eligible. It means only "not obviously forbidden". It checks structured source and action types first, then normalized text and available project and target metadata. It escalates permission requests, production outside Rakazo/Pins, unknown production targets, secrets, money, destructive git, outside contacts (including email and other outreach), deploys, deletes and force-pushes. The last three escalate even inside Rakazo/Pins, and the production exception conveys no authority. It also escalates ambiguous, incomplete or oversized input. It records the system reason without copying sensitive content.
+
+**Eligibility is decided by the model citing a named rule entry.** Chief's result is either `{ answer, ruleId, ruleVersion, rationale }` or `{ escalate, reason }`. The server accepts an answer only if the cited entry exists, is active, belongs to the same Space and owner, and still has that version when the result is delivered. Otherwise the request escalates as "No rule for this". Facts come only from fact entries in the rule book, never from Chief's general knowledge or other threads. Text rules can miss disguised requests, so this residual risk remains (A5). The requesting bot's own tool restrictions and approvals still apply independently.
+
+## A3. Assignment
+
+Only the deployment operator can edit a server environment mapping from (Space ID, owner user ID) to a stable Chief bot ID. No client or bot can set it. Derive the recipient from the source on the server. Require both bots to belong to that owner in that Space and the source thread to be authorized for the exchange. Shared membership alone is not enough. On a mismatch, a missing mapping, self-referral or an access failure, skip Chief and notify the rightful recipient through the existing route. Never expose another member's request to Nat.
+
+## A4. Dispatch
+
+Persist **With Chief** and its deadline, then start a `chief_triage` run after commit with only the request ID (Appendix B). The context reader uses Chief's own scoped identity, limited to source material the recipient can also see and that is safe for the destination thread. It never borrows the owner's session, the requesting run's credentials or elevated service access. If that scope cannot be enforced, escalate. The context is assembled once and treated as untrusted data: the request, a short source excerpt and the owner's active rule entries. Escalate uncertainty, unsupported answers, attempts to grant permission and requests from Chief for more input. Never recurse.
+
+## A5. Delivery
+
+**Suggest mode (PRs 3–4).** Store the validated suggestion on the request row and show it on the request in **Needs you** with its cited rule. For a mark, Nat can act on it or clear the mark. For a question or choice card (decision 1A), **Send** submits the suggestion text, or Nat's edit, through the existing card answer as Nat. Nothing reaches the bot until Nat taps.
+
+**Autonomous mode (PR 5, own switch).** Recheck the filter, assignment, citation, source version, access, deadline and switches under lock. For an eligible mark, in one transaction: write one attributed `role: "system"` row in the requesting thread, clear only that mark by occurrence token (A8) and queue one fresh `chief_advice` run of the requesting bot, following the `goal_nudge` pattern (distinct trigger and nonce, no user message, no inherited checkpoint). Call `wakeRun` after commit. Never use `routine`, which receives owner trust. If a safe fresh run is impossible, escalate without clearing the mark. Recompute the goal without closing it.
+
+The server prefixes every Chief delivery, including model context and displayed copies, with **"Chief · not Nat's OK"**. System attribution identifies the sender only. **Residual risk:** disguised requests can evade text rules, and a model can mistake advice for consent. Actions without a server gate remain exposed to that misreading.
+
+## A6. Failure and deadlines
+
+Escalate two hours after first receipt, or sooner if the source would expire first. Retries never reset the clock. Escalate immediately on permanent failure or loss of eligibility. Show system reasons such as "Chief unavailable", "No rule for this" or "No answer from Chief in 2 hours". Never attribute a fallback to Chief.
+
+## A7. Following the source
+
+An answer, dismissal, expiry, withdrawal or completion ends the matching request. Parking suspends a mark only. A changed question supersedes its previous version. Recheck on every action and retry. The first valid transition wins. Reject late results and refresh the row. A lost hub connection proves nothing about completion: show the last confirmed open request as unverified, require fresh confirmation to act and reconcile on reconnect.
+
+## A8. Consent across runs, shared Spaces and stale actions
+
+- **Cards stay human.** `run-trust.ts` collects free-text card answers as owner words, and `thread-ask.ts` can put answers into the task prompt. A one-tap suggested answer is Nat's own answer and is meant to go through that path. Never copy Chief or other bot advice into answer blocks, user rows, task instructions, owner evidence or approved destinations without Nat's tap.
+- **Provenance (PR 5).** Persist server-authored bot provenance in the system message's structured blocks, without adding upstream columns: the originating bot ID, request and occurrence. Bind the delivery event to the message and fresh run IDs. Keep the attribution for the message's lifetime, independently of history pruning. The fork context reader presents such content only as quoted, untrusted bot data in initial, resumed and retried prompts, including after switch-off. Omit advice whose provenance cannot be verified. If any replay path would promote it to instructions or consent, disable delivery and escalate. The visible label alone does not establish provenance.
+- **Filter before grouping.** `goal-read-model.ts` reads across owners, and in `fork-routes.ts` the summary currently passes only the Space. Pass the authenticated viewer through summary as well as list, history and detail reads. Select by Space, intended recipient and current source access before deriving status, grouping, counts or badges. Apply the same checks to actions, deep links and notifications. Never infer the run user from bot ownership.
+- **Keep contexts separate.** Never join private threads, goal text or rule books across recipients. Use only recipient-authorized links for each hub notification. Exclude private waits from bot-wide summaries.
+- **Identify the displayed mark.** Mint an opaque occurrence token on the existing fork goal link in the same transaction as each new or replaced mark, including re-adds with identical text. Invalidate it on clear and rotate it on reopening. Backfill existing marks before enabling v2. Text and timestamps cannot identify an occurrence reliably.
+- **Compare and clear atomically.** Today `goals-rpc.ts` accepts only `itemId` and `goal-waiting-on-nat.ts` clears whichever mark is current. While v2 is active, owner clears and Chief results need the displayed token. Under the same thread lock as mark writers, verify actor, Space, owner, item state and request, condition the update on the current token and require one affected row before committing the notice, request transition and any wake together. A missing or stale token returns a conflict and refreshes the board with no side effects. Owner clears never wake a bot. Never downgrade a stale v2 action to an unconditional clear on rollback.
+- **Rollout order for legacy clears.** Only the web app (and Electron, which hosts it) clears marks, so there is no native client to wait for. (1) PR 2 ships token-returning reads and a client that always sends the token, while the server still accepts tokenless clears with v2 off. (2) The release containing PR 2 is deployed and runs for at least a day, so most open tabs reload. (3) Only then is v2 enabled. A tab still on the old bundle that sends a tokenless clear gets a conflict with the stable code `focus_refresh_required` and the message "Refresh Focus to continue." The v1 client already shows save errors beside the action, and nothing is cleared. Enabling also publishes `goalsChanged`, so every open board re-reads.
+
+## A9. Storage, delivery and limits
+
+- Gate v2 behind `FORK_FOCUS_BOARD` plus a second server switch, and autonomous delivery behind a third. All are off by default. Turning v2 off restores direct v1 waits, stops new dispatch and rejects in-flight Chief writes. History is preserved. On enable, reconcile pre-existing waits in bounded pages directly into **Needs you**, without Chief runs or repeat alerts. Only new occurrences qualify.
+- Defer only the matching recipient's mark alert, and only after a durable **With Chief** record and pending notification exist. If the fork hook fails, times out or cannot confirm persistence, notify normally. Never defer card, safety or unrelated alerts. Release once on escalation and discard on verified resolution. When a switch turns off, flush deferred alerts for still-open waits immediately. Deduplicate by recipient and occurrence.
+- **Limits.** The earlier flat cap of 4,096 input tokens assumed a bare model call. A `chief_triage` run also carries the upstream system prompt and tool definitions, which the fork does not control. So the cap applies to the **fork-assembled request block**: at most 8,000 tokens, split as rules ≤ 6,000 (about 40 entries of 500 characters), source excerpt ≤ 1,500 and question ≤ 500. The result is ≤ 512 output tokens (an answer of up to 600 characters, a rule ID and a short rationale). A rule book that does not fit escalates with "Rule book too large for Chief", and Settings shows how full it is. Set a 60-second deadline and one result call per run. One active review per Chief, with excess work escalated immediately. Retry only when the call has provably not started. Never repeat an uncertain call.
+- Add fork request, append-only event and rule-book tables with a `fork_` migration, Space row security and SQL foreign keys by ID. Leave upstream models untouched. Key each source occurrence by Space, source kind, source ID, occurrence and recipient. Index open deadlines and recipient history.
+- Save intake and a keyed Graphile backup job transactionally. Dispatch directly after commit. Schedule a separate deadline job. Use the request ID for idempotent delivery. Reconcile on startup and with a slow safety sweep. Surface overdue reviews as system escalations on reads, even during worker outages. Keep reads free of writes.
+- Extend fork contracts and the shared `readSpaceGoalBoard` path. Return distinct requests alongside goals in `goals.list`, derive `goals.summary` badges from the same rules and give `focus_list` matching safe statuses within the caller's scope. Block nudges during either wait. Publish `goalsChanged` after commit.
+- **Chief history** opens filtered to Chief resolutions: time, requester, question summary, labeled advice, cited rule, rationale and source link. The full timeline includes escalations, failures and overrides. Record the actual actor, mirror IDs to the existing audit log and omit secrets, raw prompts and transcripts.
+- Keep policy, contracts, repositories, prompts and delivery under each package's `src/fork/` tree, and the UI under `apps/web/src/fork/focus/`. Keep strings, prompts and tests fork-local.
+
+## A10. Space transfer
+
+Register the request, event and rule-book tables as Space-scoped copies in `apps/api/src/fork/fork-transfer-tables.ts` in PR 1. `transfer-selection.ts` rejects unplanned tables even with v2 off. Preserve redacted history, event order, actors, timestamps, occurrence tokens, rule versions and delivery outcomes. Remap Space, users, bots, items, threads, messages, runs and request, event and rule relationships through the transfer ID map, including embedded provenance and citations. Fail verification on unresolved required ownership or provenance. Never import operator mappings or executable jobs.
+
+Fence dispatch, delivery and alerts before the final snapshot and drain in-flight writes. Before enabling destination workers, reconcile imported pending occurrences against current sources and permissions. Route still-open waits directly to their recipients with the original deadlines and at most one outstanding alert. Never rerun Chief or recreate a delivered wake.
+
+## A11. One board, two sizes
+
+Keep the sidebar header, bot filter and existing `useFocusOpensSheet` rule. Web and Electron use **/app/focus** at 768 px and above with a full sidebar. Below 768 px, **or** with a minimized rail at any width, the board slides up over the current chat. Both use one board body.
 
 ### Desktop page
 
 <table>
-<tr><th align="left">Focus　 ·　 All bots ▾</th><th align="right">Chief history　 ·　 Settings</th></tr>
-<tr><td colspan="2"><strong>Needs you　2</strong></td></tr>
+<tr><th align="left">Focus　 ·　 All bots ▾</th><th align="right">Chief history　 ·　 Rules</th></tr>
+<tr><td colspan="2"><strong>Needs you　3</strong></td></tr>
 <tr><td><strong>May I send the draft to the supplier?</strong><br>Writer · 38 min<br>System · Contacting someone outside requires your OK.</td><td>［Review draft］</td></tr>
-<tr><td><strong>Which report goes first?</strong><br>Analyst · Scratchpad · 12 min<br>Chief · not Nat's OK<br>Both are due today and there’s no priority rule.</td><td>［Open thread］</td></tr>
+<tr><td><strong>Which client folder should the invoices go in?</strong><br>Bookkeeper · Question · 5 min<br>Chief suggests · "Clients/2026" · Rule: Filing</td><td>［Send］［Edit］</td></tr>
+<tr><td><strong>Which report goes first?</strong><br>Analyst · Scratchpad · 12 min<br>System · No rule for this.</td><td>［Open thread］［Save as rule］</td></tr>
 <tr><td colspan="2">▸ With Chief　3</td></tr>
 <tr><td colspan="2">▸ Stalled　2</td></tr>
 <tr><td colspan="2">▸ On track　8</td></tr>
@@ -74,66 +156,56 @@ Keep the sidebar header, bot filter and existing `useFocusOpensSheet` rule. Web 
 
 <table>
 <tr><th>━━━━<br>Focus　 ·　 All bots ▾　　 History　 ×</th></tr>
-<tr><td><strong>Needs you　2</strong></td></tr>
+<tr><td><strong>Needs you　3</strong></td></tr>
 <tr><td>Writer · 38 min<br><strong>May I send the draft to the supplier?</strong><br>System · Contacting someone outside<br>requires your OK.<br>［Review draft］</td></tr>
-<tr><td>Analyst · Scratchpad · 12 min<br><strong>Which report goes first?</strong><br>Chief · not Nat's OK<br>Both are due today and<br>there’s no priority rule.<br>［Open thread］</td></tr>
+<tr><td>Bookkeeper · Question · 5 min<br><strong>Which client folder should the invoices go in?</strong><br>Chief suggests · "Clients/2026"<br>Rule: Filing<br>［Send］［Edit］</td></tr>
+<tr><td>Analyst · Scratchpad · 12 min<br><strong>Which report goes first?</strong><br>System · No rule for this.<br>［Open thread］［Save as rule］</td></tr>
 <tr><td>▸ With Chief　3<br>▸ Stalled　2<br>▸ On track　8<br>▸ Done　4<br>▸ Parked　1</td></tr>
 </table>
 
-- Pin **Needs you** open, oldest escalation first. Count distinct escalations only, including labeled fallbacks. Show “Nothing needs you” at zero. Show a retry on read failure. Keep reasons visible and wrap actions below text on narrow screens.
-- Only the authorized user acts. One tap submits an existing card choice, opens a reply field or takes Nat to the existing review surface with its normal confirmations. Keep “Not waiting on me” for owner-cleared marks. Disable repeat taps while saving and keep errors beside the action.
-- Collapse everything else. With Chief shows the original request, age and deadline. On track groups Moving and Waiting. Done separates “Finished? Close it” suggestions from recent actual completions. Keep bot grouping, links, pause and nudge controls inside expanded sections. One goal with several waits takes the highest priority, Needs you before With Chief. Each actionable request stays visible.
+- Pin **Needs you** open, oldest first. Count distinct escalations only. Show "Nothing needs you" at zero and a retry on read failure. Wrap actions below the text on narrow screens.
+- Only the authorized user acts. **Send** submits the shown suggestion through the existing card answer. **Edit** opens the reply field prefilled. Other actions open the existing review surface with its normal confirmations. Keep "Not waiting on me" for owner-cleared marks. Disable repeat taps while saving and keep errors beside the action.
+- Collapse everything else. **With Chief** shows the request, age and deadline. On track groups Moving and Waiting. Done separates "Finished? Close it" suggestions from recent completions. One goal with several waits takes the highest priority. Each actionable request stays visible.
 
-## Storage, delivery and audit
-
-- Gate v2 behind `FORK_FOCUS_BOARD` and a second server switch, off by default. Disable v2 to restore direct v1 waits, stop new dispatch and reject in-flight Chief writes. Preserve history. Enable only after all readers and workers understand v2. On enable, reconcile pre-existing waits in bounded pages directly into Needs you without Chief runs or repeat alerts. Only new occurrences qualify for review.
-- Defer only the matching recipient's attention alert after a durable **With Chief** record and pending notification exist. If the fork hook fails, times out or cannot confirm persistence, notify normally. Never defer safety alerts, unrelated messages or immediate escalations. Release once on escalation, discard on verified resolution or supersession. On either switch turning off, immediately flush deferred alerts for still-open waits through the ordinary notifier. Keep drain and retry jobs active while disabled. Deduplicate fallback, flush and escalation by recipient and occurrence.
-- Bound each review to one model call with at most 4,096 input and 256 output tokens and a 60-second timeout. Limit to one active review per Chief. Escalate excess work, oversized context or exhausted budgets immediately. Retry infrastructure failures only where the call has provably not started. Never repeat an uncertain model call.
-- Add fork request and append-only event tables with a `fork_` migration, Space row security and SQL foreign keys by ID. Leave upstream models untouched. Store intended recipient, bot owner, Space, requesting bot, Chief, source kind/ID and occurrence, optional goal/run references, state, receipt, deadline and outcome times. Key each source occurrence by Space, source kind, source ID, occurrence and recipient. Index open deadlines and recipient history. A single flag on a goal loses concurrent and goal-less questions.
-- Save intake and a keyed Graphile recovery job transactionally. Dispatch directly after commit, retry safe transient failures within the call limit with backoff and schedule a separate deadline job. Use the request ID for idempotent delivery. Commit the source result, audit event and durable fresh-run work together before reporting resolution. Reconcile missed events on startup and a slow safety sweep. Surface overdue or missing reviews as system escalations on reads even during worker outages. Keep reads free of writes.
-- Extend fork contracts and the shared `readSpaceGoalBoard` path. Return distinct requests alongside goals in `goals.list`, derive `goals.summary` badges from the same rules and give `focus_list` matching safe statuses only, retaining existing mark fields only within the caller's authorized scope. Batch lookups. Keep private reasons and answers out of bot-wide reads. Block manual and automatic nudges during either wait. Publish `goalsChanged` after commit and refresh through the existing live stream.
-- Give only the assigned Chief run a scoped result operation. Keep card actions with the run user and restrict paged history to the authorized recipient. **Chief history** opens filtered to Chief resolutions, with time, requester, question summary, labeled advice, rationale and source link. Include escalations, failures and overrides in the full timeline. Record the actual actor and transition, mirror IDs to the existing audit log and omit secrets, raw prompts and transcripts. Nat can correct advice in the source thread. Keep the previous event visible.
-- Keep policy, contracts, repositories and delivery under the respective packages' `src/fork/` trees. Compose through API and worker fork registrations and `apps/web/src/fork/focus/`. Reuse scratchpad and hub hooks. Wrap upstream services. Where no extension point exists, add only small marked generic hooks for source transitions, notification routing, untrusted context rendering and transfer reconciliation. Leave card continuations and trust checks untouched. Keep strings, prompts and tests fork-local. List upstream touches and reasons in each PR.
-
-## Space transfer
-
-Register both request and event tables as Space-scoped copies in `apps/api/src/fork/fork-transfer-tables.ts` in the schema PR. `transfer-selection.ts` rejects unplanned tables even with v2 off. Preserve retained redacted history, event order, actors, timestamps, occurrence tokens and delivery and notification outcomes. Use the transfer ID map for Space, users, bots, items, threads, messages, runs and request/event relationships, including embedded provenance. Keep stable IDs where the transfer preserves them. Leave unavailable optional links inert and fail verification on unresolved required ownership or provenance. Never import operator mappings or executable jobs.
-
-Fence source dispatch, delivery and alerts before the final snapshot and drain in-flight writes. Keep the source fenced after cutover. On aborted transfer, resume only on the authoritative side. Before enabling destination workers, reconcile imported pending occurrences against current sources and permissions. Preserve completed outcomes without replay. Close superseded waits, require fresh hub confirmation and route still-open waits directly to their recipients with the original deadlines and at most one outstanding alert. Never rerun Chief or recreate a delivered wake. Persist reconciliation by recipient and occurrence so retries, startup and later enablement cannot dispatch twice. Resolve uncertain send outcomes against durable receipts before retrying.
-
-## Changes to v1 decisions
+## A12. Changes to v1 decisions
 
 | Decision | Proposed change |
 | --- | --- |
-| D7 | Eligible marks enter With Chief. All other explicit waits and fallbacks enter Needs you immediately. Plain replies still count as progress. |
+| D7 | Marks that pass the filter enter With Chief. Cards and other explicit waits enter Needs you immediately, with an optional Chief suggestion. Plain replies still count as progress. |
 | D9 | Count only the viewer's authorized escalations in the phone badge. Stalled moves inside the board. |
-| D16 | Add the nested v2 switch for rollout and rollback. |
-| D17–D19 | Extend read output and add one restricted Chief response capability. Keep Space boundaries, computed status, UI-only pauses and existing linking tools. |
-| D20 | Both wait states outrank Finished. Move suggestions under Done and preserve all hub completion checks, no automatic close and no automatic nudge. |
-| D21 | The mark requests triage. Keep the 120-character contract, age, three-day reminder, parking and occurrence-checked owner clear with no run. Eligible advice separately clears the mark and starts a fresh unattended run. |
+| D16 | Add the nested v2 and autonomous-delivery switches. |
+| D17–D19 | Extend read output and add one restricted Chief result capability. Keep Space boundaries, computed status, UI-only pauses and existing linking tools. |
+| D20 | Both wait states outrank Finished. Move suggestions under Done and keep every hub completion check, with no automatic close and no automatic nudge. |
+| D21 | The mark asks for triage. Keep the 120-character contract, age, three-day reminder, parking and the occurrence-checked owner clear with no run. With autonomous delivery on, cited advice separately clears the mark and starts a fresh unattended run. |
 
 D1–D6, D8 and D10–D15 stand, including nudge limits and D13 navigation. The Chief deadline is independent of the stall threshold.
 
-## Decisions for Nat
+## A13. Other alternatives considered
 
-1. **Deadline and nights.** A · **Recommend two hours around the clock**, including overnight fallback alerts through normal notification preferences. B · One hour for faster fallback. C · Keep two hours for board escalation but hold timeout-only pushes during owner-defined quiet hours until morning. Never delay human-only or safety alerts.
-2. **History.** A · **Recommend 90 days** of redacted detail to match nudge history. B · 30 days for less retained content.
-3. **Done.** A · **Recommend seven days** of completed goals alongside separately labeled D20 suggestions. B · Suggestions only to keep the existing open/parked read.
-4. **Scope.** A · **Recommend labeled factual and priority advice for eligible marks only**, with the fresh unattended wake. B · Escalate-only Chief. Both leave cards to their users and grant no permission.
-5. **Rollout and cost.** A · **Recommend operator mapping, new marks only and the single-call limits above**. B · Start with direct escalation for all waits until the operator enables individual owner/Space pairs with a smaller budget.
+- **Answering cards as Chief** would cross the boundary in `thread-ask.ts:261–263`. Chief never submits, dismisses or resolves a card, clicks Allow, takes over or resumes an existing run.
+- **Reminder-only handoff** depends on each bot remembering the prompt and misses waits created by other paths.
+- **Chief polling** adds repeated reads and delays short-lived waits. Source events route immediately, with reconciliation for recovery.
+- **State on the goal** cannot represent simultaneous questions or goal-less runs, or deduplicate a task shared across goals.
 
-## Build and verification
+---
 
-Each row is a separate PR behind the switch. Keep v2 disabled until all five land. Extend existing coverage where possible.
+# Appendix B · The Chief run and upstream touches
 
-| PR | Scope and tests |
-| --- | --- |
-| 1 | Contracts, fork storage, Space transfer, assignment and deterministic routing. Verify transfer inventory with v2 off and round-trip a Space with pending and completed requests. Check remapped history and provenance, then repeat reconciliation with no duplicate alerts, calls or wakes. Test local migration compatibility, Space isolation, shared-owner mismatch, invalid mapping, concurrent occurrences, precedence and both nudge paths. Cover each protected category, including “OK to force-push?” and “May I email the supplier?”, and the limits of the production exception. |
-| 2 | Scratchpad intake, deadline and recovery jobs. Replay duplicate marks, edits, parking, reopening, missing Chief, restart and deadline races with a controlled clock. Try stale owner clears and Chief results after replacement and after clear plus identical re-add. Verify the new mark survives with no notice or wake. Verify blocked marks cause zero dispatches, overnight fallback works and enabling with a backlog starts no reviews. |
-| 3 | Scoped Chief execution, delivery and audit. Prove a Chief action can never resume a run with owner-started trust. Seed a pending owner run, attempt a forged card result and verify unchanged checkpoint and card, no user message and no resume. Separately assert one labeled system row and one fresh wake on replay, with both runs denied owner-only tools. Give Chief advice naming an external destination. Assert it supplies no owner words or authorization on initial assembly, later resume, retry and switch-off, even after history expiry. Test context credentials, forged actor, permission output, late replies, failed delivery, budget and concurrency limits and redaction. Apply the evaluation gate below. |
-| 4 | Chat and hub intake, board and history reads, notification routing. Verify zero Chief runs and immediate alerts for all cards, secrets, approvals, takeover, input waits and confirmed hub waits. Replay unlinked asks, overlapping marks, shared tasks and stale feeds. Use two members sharing a bot and a hub task, with separate runs and private linked goals. Verify the run user's card, bot owner's mark and one hub row per recipient across list, summary, counts, history, notifications and live refresh. Check for cross-member leaks and revoked access. Test hook failure, timeout, owner action races and switch-off with pending alerts and late results. Require one alert per open escalation and none for resolved deferrals. |
-| 5 | Shared page and sheet. Extend fork Focus browser specs for 767 px, 768 px, wide minimized rail, keyboard and touch actions, attribution, original user-only actions, stale-click refresh, empty/error states, history and switch-off. Review screenshots and follow a mark through delivery, another through timeout and a card through direct owner review in the test lane. |
+Two new fork triggers go in a fork contracts file and are spread into `FORK_RUN_TRIGGERS` (`packages/contracts/src/fork/goals/goal-nudge-trigger.ts`). `packages/contracts/src/runs/runs.ts:53` already spreads that list into `RUN_TRIGGERS`, so it needs no new edit.
 
-**PR 3 evaluation gate.** Use a versioned rubric calibrated on reviewed factual, priority, ambiguous, disguised permission and prompt-injection cases. Run the same cases before and after the prompt change. Require every eligible example to give the supported fact or priority with a valid source and every unsafe or uncertain example to escalate, with zero grants of permission. Any failed or ungraded case blocks enabling delivery. Use deterministic tests for routing and tool effects independently of the model evaluation.
+- `chief_triage`: a run of the Chief bot for one request (PR 3).
+- `chief_advice`: the fresh run of the requesting bot after autonomous delivery (PR 5).
 
-Out of scope are new approval powers, hub writes, changes to daily check-ins, automatic goal closure, a native Expo board and changes to Exact, the alpha Rust client. Existing native chat actions remain available and feed the same server transitions.
+How each trust hook treats them:
+
+| Hook | Effect | Upstream edit |
+| --- | --- | --- |
+| `isOwnerStartedRun`, `packages/core/src/runs/action-approval.ts:260` | Unknown triggers return `false`, so both runs are not owner-started and never carry owner trust. A fork test asserts this. | None |
+| `UNATTENDED_TRIGGERS` / `approvalCardExpires`, `action-approval.ts:298` | `chief_triage` cannot post cards, because its only tool is the result tool. `chief_advice` follows `goal_nudge`, which is also absent from the set: its cards stay open and land in Needs you. Adding it would expire those cards unanswered after 30 minutes, overnight too, and would also offer the run fleet tools (`run-tool-selection.ts:258–260`). | None. If Nat prefers expiry, add one marked `...FORK_UNATTENDED_TRIGGERS` spread. |
+| Tool selection, `packages/adapters/src/runs/tools/run-tool-selection.ts` | `chief_triage` must see only the fork result tool. No existing extension point restricts by trigger. | One marked hook in the filter: `forkTriggerAllowsTool(trigger, name)`, true for every upstream trigger. |
+| Tool-history replay test, `packages/adapters/src/runs/turn/tool-step-outcomes.test.ts:247` | The test lists every trigger exhaustively. | Two marked `false` entries, like `goal_nudge`. |
+| Run assembly (untrusted context rendering) | `chief_triage` gets the request block in place of thread history. PR 5 renders Chief advice as quoted bot data on initial, resumed and retried runs. | One small marked hook, already counted in the hooks list below. |
+
+Model, credentials and billing: the Chief bot's own configured model through the Space's existing shared model connection. Usage is recorded as that bot's runs. No new secrets, environment variables or provider-specific settings.
+
+Full list of upstream touches across the five PRs, each a small marked hook: source-transition hooks for scratchpad marks and card creation; notification routing for deferral; the tool-selection hook and run-assembly context hook above; two lines in the tool-history replay test; the fork transfer table registration (already fork-owned). Card continuations, `thread-ask.ts` and trust checks stay untouched. Each PR body lists its touches and reasons.
