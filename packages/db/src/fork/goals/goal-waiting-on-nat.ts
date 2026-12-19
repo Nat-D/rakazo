@@ -15,7 +15,9 @@ export type ClearedWaitingOnNat = {
  * Nat's "Not waiting on me" (D21): clears the bot's mark on an open goal and, in the same
  * transaction, posts a system row in the bot's chat that quotes the reason, so its next run sees
  * the wait is over. No run starts. A goal without a mark (already cleared, or never marked) is
- * left alone and posts nothing. Null when the item is not an open or parked goal in the Space.
+ * left alone and posts nothing. A clear records the reason and time it cleared and bumps the link
+ * version, under the bot thread's lock that link saves also take, so no older bot update can write
+ * the mark back. Null when the item is not an open or parked goal in the Space.
  * Only the app calls this, for the bot's owner; bot tools cannot.
  */
 export async function clearGoalWaitingOnNat(
@@ -43,7 +45,14 @@ export async function clearGoalWaitingOnNat(
     if (!reason) return { botId: item.botId, threadId, seq: null };
     await tx.forkGoalLink.update({
       where: { itemId: input.itemId },
-      data: { waitingOnNat: null, waitingOnNatSince: null },
+      // A bot save that read the mark before this clear compares this version and re-reads.
+      data: {
+        waitingOnNat: null,
+        waitingOnNatSince: null,
+        lastClearedReason: reason,
+        lastClearedAt: new Date(),
+        version: { increment: 1 },
+      },
     });
     const blocks = [
       { kind: "meta" as const, text: waitingOnNatClearedNotice(input.itemId, reason) },

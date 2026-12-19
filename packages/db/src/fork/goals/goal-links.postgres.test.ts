@@ -3,7 +3,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../database/client.js";
 import { createDb } from "../../database/client.js";
 import { runAsSystem } from "../../database/row-security.js";
-import { exportForkGoalLinks, importForkGoalLink, saveGoalLinks } from "./goal-links-repository.js";
+import {
+  exportForkGoalLinks,
+  importForkGoalLink,
+  saveGoalLinkChange,
+} from "./goal-links-repository.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
@@ -71,18 +75,13 @@ describePostgres("fork goal links (PostgreSQL)", () => {
     await system(async () => {
       await item(`source-${suffix}`);
       await item(`target-${suffix}`);
-      await saveGoalLinks(prisma, {
+      await saveGoalLinkChange(prisma, {
         itemId: `source-${suffix}`,
         spaceId: ids.spaceId,
         botId: ids.botId,
-        links: {
-          hubTaskIds: ["T-1"],
-          officeTaskId: "OT-1",
-          officeTaskUrl: null,
-          waitingOnNat: "plan PR #31",
-          waitingOnNatSince: new Date(),
-        },
+        change: { hubTaskIds: ["T-1"], officeTaskId: "OT-1", waitingOnNat: "plan PR #31" },
         lastRunId: "run-1",
+        runStartedAt: new Date(),
       });
       await prisma.forkGoalLink.update({
         where: { itemId: `source-${suffix}` },
@@ -134,18 +133,13 @@ describePostgres("fork goal links (PostgreSQL)", () => {
   it("removes an item's links with the item", async () => {
     await system(async () => {
       await item(`deleted-${suffix}`);
-      await saveGoalLinks(prisma, {
+      await saveGoalLinkChange(prisma, {
         itemId: `deleted-${suffix}`,
         spaceId: ids.spaceId,
         botId: ids.botId,
-        links: {
-          hubTaskIds: [],
-          officeTaskId: null,
-          officeTaskUrl: null,
-          waitingOnNat: null,
-          waitingOnNatSince: null,
-        },
+        change: {},
         lastRunId: "run-1",
+        runStartedAt: new Date(),
       });
       await prisma.scratchpadItem.delete({ where: { id: `deleted-${suffix}` } });
       expect(
