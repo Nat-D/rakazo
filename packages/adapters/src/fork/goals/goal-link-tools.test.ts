@@ -40,6 +40,9 @@ function fakeDb() {
     waitingOnNatSince: row.waitingOnNatSince ?? null,
     nudgePaused: row.nudgePaused ?? false,
     lastRunId: row.lastRunId ?? null,
+    version: row.version ?? 0,
+    lastClearedReason: row.lastClearedReason ?? null,
+    lastClearedAt: row.lastClearedAt ?? null,
   });
   const prisma = {
     scratchpadItem: {
@@ -68,28 +71,41 @@ function fakeDb() {
       findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
         [...links.values()].filter((row) => matches(row, where)).map(linkFields),
       ),
-      upsert: vi.fn(
+      findUnique: vi.fn(async ({ where }: { where: { itemId: string } }) => {
+        const row = links.get(where.itemId);
+        return row ? linkFields(row) : null;
+      }),
+      findUniqueOrThrow: vi.fn(async ({ where }: { where: { itemId: string } }) =>
+        linkFields(links.get(where.itemId)!),
+      ),
+      create: vi.fn(async ({ data }: { data: Link }) => {
+        const row = { hubTaskIds: [], ...data };
+        links.set(data.itemId, row);
+        return linkFields(row);
+      }),
+      updateMany: vi.fn(
         async ({
           where,
-          create,
-          update,
+          data,
         }: {
-          where: { itemId: string };
-          create: Link;
-          update: Record<string, unknown>;
+          where: { itemId: string; version: number };
+          data: { version: { increment: number } } & Record<string, unknown>;
         }) => {
-          const existing = links.get(where.itemId);
-          const row = existing ? Object.assign(existing, update) : { ...create };
-          links.set(where.itemId, row);
-          return linkFields(row);
+          const row = links.get(where.itemId);
+          if (!row || row.version !== where.version) return { count: 0 };
+          Object.assign(row, data, { version: (row.version as number) + data.version.increment });
+          return { count: 1 };
         },
       ),
     },
+    bot: { findUnique: vi.fn(async () => ({ thread: { id: "thread-1" } })) },
+    $queryRaw: vi.fn(async () => []),
+    $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(prisma)),
   };
   const events = { publishSpaceChange: vi.fn(async () => undefined) };
   const ctx = {
     deps: { prisma, events },
-    run: { id: "run-1", spaceId: "s", userId: "u" },
+    run: { id: "run-1", spaceId: "s", userId: "u", startedAt: at, createdAt: at },
     bot: { id: "b" },
   } as unknown as RunContext;
   return { prisma, events, ctx, items, links };
@@ -184,7 +200,7 @@ describe("scratchpad tools with goal links", () => {
 
   it("keeps the item and says so when the links cannot be saved", async () => {
     const db = fakeDb();
-    db.prisma.forkGoalLink.upsert.mockRejectedValueOnce(new Error("database unavailable"));
+    db.prisma.$transaction.mockRejectedValueOnce(new Error("database unavailable"));
     const { result } = await run("scratchpad_add", { title: "Goal", hubTaskIds: ["T-1"] }, db);
     expect(result.item).toMatchObject({ id: "item-1" });
     expect(result.linksError).toEqual(expect.any(String));

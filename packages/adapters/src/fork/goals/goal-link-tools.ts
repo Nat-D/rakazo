@@ -2,7 +2,7 @@ import type { GoalLinkChange, GoalLinks } from "@rakazo/core/fork";
 import { applyGoalLinkChange, goalLinkChangeIsEmpty, parseGoalLinkArgs } from "@rakazo/core/fork";
 import type { PrismaClient } from "@rakazo/db";
 import type { StoredGoalLinks } from "@rakazo/db/fork";
-import { readGoalLinks, saveGoalLinks } from "@rakazo/db/fork";
+import { readGoalLinks, saveGoalLinkChange } from "@rakazo/db/fork";
 import { getLogger } from "@rakazo/logging";
 import type { RunContext } from "../../runs/assembly/run-context.js";
 import type { ToolCall, ToolHandler } from "../../runs/tools/run-tool-gate.js";
@@ -11,6 +11,9 @@ import { goalsChanged } from "./goal-signals.js";
 
 const LINKS_NOT_SAVED =
   "The item was saved, but its links were not. Call scratchpad_update with them again.";
+/** An older run re-set a wait that was cleared after it started (stale-write rule 3). */
+const WAITING_ON_NAT_ALREADY_ANSWERED =
+  "waitingOnNat was not set: that wait was already answered after this run started. Read your thread for the answer before marking it again.";
 
 type Scope = {
   prisma: PrismaClient;
@@ -18,6 +21,8 @@ type Scope = {
   spaceId: string;
   botId: string;
   runId: string;
+  /** When the run started; a re-set of a reason cleared after this is stale. */
+  runStartedAt: Date;
 };
 type ItemResult = { item: { id: string } & Record<string, unknown> };
 
@@ -27,6 +32,7 @@ const scopeOf = (ctx: RunContext): Scope => ({
   spaceId: ctx.run.spaceId,
   botId: ctx.bot.id,
   runId: ctx.run.id,
+  runStartedAt: ctx.run.startedAt ?? ctx.run.createdAt,
 });
 
 function isItemResult(result: unknown): result is ItemResult {
@@ -68,21 +74,34 @@ function delegatedCall(
 }
 
 /**
- * Upserts the item's link row once the upstream write succeeded: the merged links and this run.
- * A failure keeps the item, and the result says the links were not saved so the bot can retry.
+ * Saves the call's own link change once the upstream write succeeded, applied field-wise to the
+ * row as it is then (never to what this call read before the write). A failure keeps the item,
+ * and the result says the links were not saved so the bot can retry.
  */
-async function saveAfterWrite(scope: Scope, result: unknown, next: GoalLinks): Promise<unknown> {
+async function saveAfterWrite(
+  scope: Scope,
+  result: unknown,
+  change: GoalLinkChange,
+): Promise<unknown> {
   if (!isItemResult(result)) return result;
   try {
-    const saved = await saveGoalLinks(scope.prisma, {
+    const saved = await saveGoalLinkChange(scope.prisma, {
       itemId: result.item.id,
       spaceId: scope.spaceId,
       botId: scope.botId,
-      links: next,
+      change,
       lastRunId: scope.runId,
+      runStartedAt: scope.runStartedAt,
     });
+    if ("error" in saved) return { ...result, linksError: saved.error };
     goalsChanged(scope.events, scope.spaceId);
-    return { ...result, item: withLinks(result.item, saved) };
+    return {
+      ...result,
+      item: withLinks(result.item, saved.value.links),
+      ...(saved.value.staleWaitingOnNat
+        ? { waitingOnNatNotice: WAITING_ON_NAT_ALREADY_ANSWERED }
+        : {}),
+    };
   } catch (error) {
     getLogger().warn("goal links not saved", { error, itemId: result.item.id });
     return { ...result, linksError: LINKS_NOT_SAVED };
@@ -104,7 +123,7 @@ export function wrapScratchpadAdd(upstream: ToolHandler): ToolHandler {
     return upstream(
       ctx,
       delegatedCall(call, parsed.rest, async (result) =>
-        call.finish(await saveAfterWrite(scope, result, next.value)),
+        call.finish(await saveAfterWrite(scope, result, parsed.change)),
       ),
     );
   };
@@ -118,17 +137,18 @@ export function wrapScratchpadUpdate(upstream: ToolHandler): ToolHandler {
     if ("error" in parsed) return call.finish({ error: parsed.error });
     const scope = scopeOf(ctx);
     const itemId = String(parsed.rest.itemId ?? "").trim();
+    // Checked against the current links up front; the save applies the change again, field-wise.
     const next = await nextLinks(scope, itemId, parsed.change);
     if ("error" in next) return call.finish({ error: next.error });
     const linksOnly =
       !goalLinkChangeIsEmpty(parsed.change) &&
       ITEM_FIELDS.every((field) => parsed.rest[field] === undefined);
     // Upstream refuses an update with nothing of its own to change.
-    if (linksOnly) return call.finish(await updateLinksOnly(scope, itemId, next.value));
+    if (linksOnly) return call.finish(await updateLinksOnly(scope, itemId, parsed.change));
     return upstream(
       ctx,
       delegatedCall(call, parsed.rest, async (result) =>
-        call.finish(await saveAfterWrite(scope, result, next.value)),
+        call.finish(await saveAfterWrite(scope, result, parsed.change)),
       ),
     );
   };
@@ -139,13 +159,13 @@ async function nextLinks(scope: Scope, itemId: string, change: GoalLinkChange) {
   return applyGoalLinkChange(await currentLinks(scope, itemId), change);
 }
 
-async function updateLinksOnly(scope: Scope, itemId: string, next: GoalLinks) {
+async function updateLinksOnly(scope: Scope, itemId: string, change: GoalLinkChange) {
   if (!itemId) return { error: "itemId is required." };
   const row = await scope.prisma.scratchpadItem.findFirst({
     where: { id: itemId, spaceId: scope.spaceId, botId: scope.botId },
   });
   if (!row) return { error: "Scratchpad item not found." };
-  return saveAfterWrite(scope, { item: mapScratchpadItem(row) }, next);
+  return saveAfterWrite(scope, { item: mapScratchpadItem(row) }, change);
 }
 
 /** Adds each listed item's links to the upstream list result. */

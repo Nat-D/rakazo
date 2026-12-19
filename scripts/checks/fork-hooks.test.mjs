@@ -150,6 +150,13 @@ test("the fork migrations keep their fork_ names", () => {
     "packages/db/prisma/migrations/20270117000000_fork_focus_board_waiting_on_nat/migration.sql",
   );
   assert.match(waiting, /ALTER TABLE "fork_goal_links" ADD COLUMN "waitingOnNat" TEXT;/);
+  const version = read(
+    "packages/db/prisma/migrations/20270118000000_fork_focus_board_link_version/migration.sql",
+  );
+  assert.match(
+    version,
+    /ALTER TABLE "fork_goal_links" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 0;/,
+  );
 });
 
 test("the hub events route is never an inbound delivery route", () => {

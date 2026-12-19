@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "../../database/client.js";
 import { createDb } from "../../database/client.js";
 import { runAsSystem } from "../../database/row-security.js";
-import { saveGoalLinks } from "./goal-links-repository.js";
+import { saveGoalLinkChange } from "./goal-links-repository.js";
 import { readGoalBoard } from "./goal-read-model.js";
 import { clearGoalWaitingOnNat } from "./goal-waiting-on-nat.js";
 
@@ -27,18 +27,14 @@ describePostgres("fork waiting-on-Nat mark (PostgreSQL)", () => {
   let prisma: PrismaClient;
   const system = <T>(fn: () => Promise<T>) => runAsSystem("test fixture", fn);
   const mark = (waitingOnNat: string | null) =>
-    saveGoalLinks(prisma, {
+    saveGoalLinkChange(prisma, {
       itemId: ids.itemId,
       spaceId: ids.spaceId,
       botId: ids.botId,
-      links: {
-        hubTaskIds: [],
-        officeTaskId: null,
-        officeTaskUrl: null,
-        waitingOnNat,
-        waitingOnNatSince: waitingOnNat ? since : null,
-      },
+      change: waitingOnNat ? { waitingOnNat } : {},
       lastRunId: "run-1",
+      runStartedAt: since,
+      now: since,
     });
   const systemRows = () =>
     prisma.message.findMany({ where: { threadId, role: "system" }, select: { blocks: true } });
@@ -130,6 +126,59 @@ describePostgres("fork waiting-on-Nat mark (PostgreSQL)", () => {
       { blocks: [{ kind: "meta", text: waitingOnNatClearedNotice(ids.itemId, "plan PR #31") }] },
     ]);
     expect(await system(() => prisma.run.count({ where: { botId: ids.botId } }))).toBe(0);
+  });
+
+  it("records the cleared reason and time and bumps the version with the notice", async () => {
+    await system(() => mark("plan PR #31"));
+    const before = await system(() =>
+      prisma.forkGoalLink.findUniqueOrThrow({ where: { itemId: ids.itemId } }),
+    );
+    const startedAt = new Date();
+    await system(() => clearGoalWaitingOnNat(prisma, { spaceId: ids.spaceId, itemId: ids.itemId }));
+    const after = await system(() =>
+      prisma.forkGoalLink.findUniqueOrThrow({ where: { itemId: ids.itemId } }),
+    );
+    expect(after).toMatchObject({ lastClearedReason: "plan PR #31", version: before.version + 1 });
+    expect(after.lastClearedAt!.getTime()).toBeGreaterThanOrEqual(startedAt.getTime());
+    expect(await system(systemRows)).toHaveLength(1);
+  });
+
+  it("leaves the mark, the version and the cleared fields alone when the notice fails", async () => {
+    await system(() => mark("plan PR #31"));
+    const before = await system(() =>
+      prisma.forkGoalLink.findUniqueOrThrow({ where: { itemId: ids.itemId } }),
+    );
+    const failingNotice = new Proxy(prisma, {
+      get(target, key) {
+        if (key !== "$transaction") return Reflect.get(target, key, target);
+        return (work: (tx: unknown) => Promise<unknown>, options: unknown) =>
+          target.$transaction(
+            (tx) =>
+              work(
+                new Proxy(tx, {
+                  get: (inner, name) => {
+                    if (name === "message") throw new Error("notice failed");
+                    return Reflect.get(inner, name, inner);
+                  },
+                }),
+              ),
+            options as never,
+          );
+      },
+    });
+    await expect(
+      system(() =>
+        clearGoalWaitingOnNat(failingNotice, { spaceId: ids.spaceId, itemId: ids.itemId }),
+      ),
+    ).rejects.toThrow("notice failed");
+    expect(
+      await system(() => prisma.forkGoalLink.findUniqueOrThrow({ where: { itemId: ids.itemId } })),
+    ).toMatchObject({
+      waitingOnNat: "plan PR #31",
+      version: before.version,
+      lastClearedReason: null,
+      lastClearedAt: null,
+    });
   });
 
   it("posts nothing for a goal without a mark", async () => {

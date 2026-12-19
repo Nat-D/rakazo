@@ -3576,6 +3576,11 @@ model ForkGoalLink {
   waitingOnNat      String?
   /// When that reason was set or last changed; cleared with it.
   waitingOnNatSince DateTime?
+  /// Bumped by every link save and every clear; link saves compare and set it under the thread lock.
+  version           Int       @default(0)
+  /// The reason the last clear removed, and when; an older run's re-set of it is stale.
+  lastClearedReason String?
+  lastClearedAt     DateTime?
   /// The run that last added or updated the item through a tool.
   lastRunId     String?
   updatedAt     DateTime @updatedAt
