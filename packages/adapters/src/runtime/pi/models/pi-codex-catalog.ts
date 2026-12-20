@@ -6,6 +6,7 @@ import { readResponseWithin } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import type { StoredModelSecret } from "../../../models/model-secret.js";
 import { parseModelSecret } from "../../../models/model-secret.js";
+import { CODEX_ASTRA_ID } from "./fork-codex-astra.js";
 import { listAvailablePiCatalog } from "./pi-catalog-availability.js";
 import { LiveCatalogCache, liveModelCatalogEnabled } from "./pi-live-cache.js";
 import type { CatalogSpaceAuth } from "./pi-live-catalog.js";
@@ -20,7 +21,7 @@ import { CHATGPT_OAUTH_PROVIDER, oauthCredentialAccountId } from "./pi-oauth.js"
  * backend for a newer compatibility view.
  */
 export const CODEX_MODELS_ENDPOINT = "https://chatgpt.com/backend-api/codex/models";
-const CODEX_CLIENT_VERSION = "0.169.1";
+const CODEX_CLIENT_VERSION = "0.177.1";
 
 const CODEX_CATALOG_TIMEOUT_MS = 12_000;
 const CODEX_CATALOG_HARD_DEADLINE_MS = CODEX_CATALOG_TIMEOUT_MS + 10_000;
@@ -344,6 +345,8 @@ export async function resolveCodexOAuthDefaultModel(
   opts?: CodexLiveReadOptions,
 ): Promise<string | undefined> {
   const requested = requestedModelId?.trim() || undefined;
+  // Preserve an explicit Astra choice for the caller’s account check instead of substituting a default.
+  if (requested === CODEX_ASTRA_ID) return requested;
   if (!catalog || secret.kind !== "oauth" || secret.reconnectRequired) return requested;
   const account = codexAccountHandle(secret.credential, opts?.onExpiredToken);
   if (!account) return requested;
