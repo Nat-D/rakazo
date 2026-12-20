@@ -158,6 +158,7 @@ type CatalogModelRef = {
   label: string;
   providerName?: string;
   subscriptionName?: string;
+  subscription?: boolean;
   auth?: ModelCatalogEntry["auth"];
   placeholder?: boolean;
   images?: boolean;
@@ -331,7 +332,7 @@ export function connectionForModelChoice<C extends CredentialModelRef>(
 /**
  * Models a connected provider can run. Catalog entries submit their API ids.
  * A saved display label expands to those ids instead of becoming the only choice.
- * A custom id that is not a catalog label stays a single free-form option.
+ * A subscription only offers its catalog. Other custom ids stay free-form options.
  * A connection with enabled ids offers one free-form option per id.
  */
 export function connectedModelChoices(
@@ -370,7 +371,9 @@ export function connectedModelChoices(
                   : (known ?? own),
             };
           })
-        : raw && !resolvedInCatalog
+        : raw &&
+            !resolvedInCatalog &&
+            !(credential.authKind === "oauth" && providerModels[0]?.subscription)
           ? [freeFormChoice(credential, resolved || raw)]
           : catalogChoices(providerModels, credential.preserveModelOrder);
     choices.push(...next);
