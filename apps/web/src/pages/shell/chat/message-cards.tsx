@@ -542,10 +542,12 @@ export function ChartBlockView({
 }
 
 export function ArtifactImage({
+  messageId,
   target,
   artifactId,
   name,
 }: {
+  messageId?: string;
   target: ArtifactTarget;
   artifactId: string;
   name: string;
@@ -562,7 +564,7 @@ export function ArtifactImage({
         <button
           type="button"
           onClick={() => {
-            if (openImage) openImage({ artifactId, name, target });
+            if (openImage) openImage({ artifactId, name, target, messageId });
             else setOpen(true);
           }}
           className="max-w-[240px] overflow-hidden rounded-2xl"
@@ -574,8 +576,8 @@ export function ArtifactImage({
       )}
       {src && open && !openImage ? (
         <ImageLightbox
-          images={[{ artifactId, name, target }]}
-          selectedKey={galleryImageKey({ artifactId, name, target })}
+          images={[{ artifactId, name, target, messageId }]}
+          selectedKey={galleryImageKey({ artifactId, name, target, messageId })}
           onSelect={() => undefined}
           onClose={() => setOpen(false)}
         />
