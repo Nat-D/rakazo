@@ -29,6 +29,7 @@ import {
 } from "@rakazo/core";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isPreparedMarkup } from "../../../fork/markup/prepared";
 import { readSeenRunErrorIds, rememberSeenRunErrorId } from "../../../lib/chat/run-error-storage";
 import { setComposerUnsavedWork } from "../../../lib/composer/composer-draft";
 import { scheduleFocusPrompt } from "../../../lib/composer/focus-prompt";
@@ -535,7 +536,9 @@ export function useComposerActions({
           if (!mimeType) {
             throw new Error(t`Unsupported file type: ${pending.file.name}`);
           }
-          const file = await prepareImage(pending.file);
+          const file = isPreparedMarkup(pending.file)
+            ? pending.file
+            : await prepareImage(pending.file);
           const contentBase64 = await readFileAsBase64(file);
           // Stable per pending attachment, so a retry under a new send nonce
           // (an edited draft) gets back the artifact this upload already made.

@@ -4,6 +4,8 @@ import { Button, cn, Dialog, DialogClose, DialogContent, DialogTitle } from "@ra
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useMarkup } from "../../../fork/markup/lightbox";
+import { markupEnabled } from "../../../fork/markup/reply";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import type { ArtifactImageKeeper } from "../../../lib/pages/use-artifact-image";
 import { useArtifactImage, useArtifactImageKeeper } from "../../../lib/pages/use-artifact-image";
@@ -12,6 +14,7 @@ import { useNearViewport } from "../../../lib/use-near-viewport";
 import { isEditableTarget } from "../shell-shortcuts";
 
 export type GalleryImage = {
+  messageId?: string; // fork: identify the source even when an artifact is reused
   artifactId: string;
   name: string;
   target: ArtifactTarget;
@@ -27,7 +30,7 @@ export function useOpenImage() {
 export function galleryImageKey(image: GalleryImage) {
   const owner =
     "botId" in image.target ? `bot:${image.target.botId}` : `group:${image.target.groupId}`;
-  return `${owner}:${image.artifactId}`;
+  return `${owner}:${image.artifactId}${markupEnabled && image.messageId ? `:${image.messageId}` : ""}`;
 }
 
 /**
@@ -190,6 +193,7 @@ export function ImageLightbox({
   const current = images[index];
   const close = useRef<HTMLButtonElement>(null);
   const keeper = useArtifactImageKeeper(images);
+  const markup = useMarkup(current, selectedKey, onClose);
   const single = images.length < 2;
   const step = (delta: number) => {
     const next = images[(index + delta + images.length) % images.length];
@@ -201,7 +205,7 @@ export function ImageLightbox({
   }, []);
   // Capture: the dialog popup stops arrow keys from bubbling to the page.
   useEventListener(
-    single ? null : document,
+    single || markup.editor ? null : document,
     "keydown",
     (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -214,6 +218,7 @@ export function ImageLightbox({
     true,
   );
   if (!current) return null;
+  if (markup.editor) return markup.editor;
 
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
@@ -225,8 +230,12 @@ export function ImageLightbox({
         className="flex h-[min(88vh,52rem)] w-[min(94vw,60rem)] max-w-none flex-col gap-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-none"
       >
         <DialogTitle className="sr-only">{current.name}</DialogTitle>
-        <div className="relative flex min-h-0 flex-1 items-center justify-center">
+        <div
+          onLoadCapture={markup.onLoad}
+          className="relative flex min-h-0 flex-1 items-center justify-center"
+        >
           <LightboxPicture key={selectedKey} image={current} keeper={keeper} />
+          {markup.button}
           <DialogClose
             ref={close}
             render={

@@ -596,6 +596,7 @@ export const MessageView = memo(function MessageView({
             const run = consecutiveImageRun(blocks, i);
             if (!run) return null;
             const pictures: GalleryImage[] = run.map((next) => ({
+              messageId: message.id,
               artifactId: next.artifactId,
               name: next.name,
               target: artifactTarget,
@@ -607,6 +608,7 @@ export const MessageView = memo(function MessageView({
               >
                 {pictures.length === 1 ? (
                   <ArtifactImage
+                    messageId={message.id}
                     target={artifactTarget}
                     artifactId={block.artifactId}
                     name={block.name}

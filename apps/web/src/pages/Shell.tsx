@@ -15,6 +15,7 @@ import { IncomingCall } from "../components/call/IncomingCall";
 import { ComputerUpdateProgress } from "../components/computers/ComputerUpdateProgress";
 import { PageLoading } from "../components/PageLoading";
 import { PageViewHost } from "../components/pages/PageViewHost";
+import { ForkTranscript } from "../fork/markup/transcript";
 import { authClient } from "../lib/auth/auth";
 import { toolActivityPreference } from "../lib/chat/tool-activity-preference";
 import { composerEnterToSendPreference } from "../lib/composer/composer-enter-to-send-pref";
@@ -34,7 +35,6 @@ import { useTeaching } from "./shell/bots/use-teaching";
 import { ChatColumn } from "./shell/chat/chat-column";
 import { useChatMenu } from "./shell/chat/chat-context-menu";
 import { ChatHeader } from "./shell/chat/chat-header";
-import { Transcript } from "./shell/chat/transcript";
 import { useChatRead } from "./shell/chat/use-chat-read";
 import { useMessageActions } from "./shell/chat/use-message-actions";
 import { useMessageJump } from "./shell/chat/use-message-jump";
@@ -799,8 +799,9 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
             </Button>
           </div>
         ) : (
-          <Transcript
-            key={activeSnapshot?.threadId}
+          <ForkTranscript
+            draft={{ composer, bootstrapMe, activeGroupId, activeBotId, activeSnapshot }}
+            threadKey={activeSnapshot?.threadId}
             meId={userId}
             scrollRef={thread.messageScroll}
             scrollRequest={scrollRequest}
