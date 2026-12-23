@@ -1,10 +1,12 @@
 import type { Api, Model, MutableModels } from "@earendil-works/pi-ai";
 import { canonicalPiProviderId } from "@rakazo/contracts";
+import { registerAnthropicOpus56 } from "./fork-anthropic-opus-5-6.js";
 import { registerCodexAstra } from "./fork-codex-astra.js";
 
 /** Apply provider protocol capabilities before catalog and runtime selection. */
 export function applyPiModelCompatibility(models: MutableModels): MutableModels {
   registerCodexAstra(models);
+  registerAnthropicOpus56(models);
   // Pi's catalog maps some Gemini levels to efforts its Google request builder rejects
   // ("Unsupported Google thinking level mapping"), so those levels clamp to a supported one.
   for (const provider of models.getProviders?.() ?? []) {
