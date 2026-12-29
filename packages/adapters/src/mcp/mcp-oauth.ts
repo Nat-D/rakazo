@@ -37,6 +37,13 @@ import {
   serverSecretOwner,
 } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
+import {
+  DiscardedWrites,
+  MCP_OAUTH_DESKTOP_ONLY_MESSAGE,
+  StagedClientWrites,
+  storedGrantStillWorks,
+  withoutStaleClient,
+} from "../fork/mcp/fork-mcp-oauth-redirect.js";
 import { sanitizeConnectorError } from "../integrations/connector-safety.js";
 import { isUnreachableHost } from "../integrations/connector-source.js";
 import { advisoryLock } from "../locks/advisory-lock.js";
@@ -492,6 +499,11 @@ type PersistMaterial = (
   storedGrantKey?: string | null,
 ) => Promise<TokenGrant | undefined>;
 
+const withStagedWrites = (
+  writes: Pick<StagedClientWrites, "wrap"> | undefined,
+  persist: PersistMaterial,
+) => (writes ? writes.wrap(persist) : persist);
+
 type ProviderOptions = {
   redirectUri?: string;
   state?: string;
@@ -501,6 +513,8 @@ type ProviderOptions = {
   refresh?: (heldRefreshToken: string) => Promise<TokenGrant>;
   /** The instance opt-in that lets OAuth URLs use plain HTTP on a private network. */
   allowPrivateEndpoint?: boolean;
+  /** Fork: a refused refresh leaves the stored grant in place instead of dropping it. */
+  keepRefusedGrant?: boolean;
 };
 
 /** Refresh before expiry to cover clock skew and request time. */
@@ -925,6 +939,8 @@ type Pending = {
   /** The stored authorization generation this flow began at. */
   generation: number;
   provider: StoredMcpOAuthProvider;
+  /** Fork: holds storage writes while a new client waits for its tokens. */
+  writes: StagedClientWrites;
   /** The bot that gets the server once this sign-in finishes. */
   botId: string | null;
   createdAt: number;
@@ -1359,7 +1375,14 @@ export class McpOAuthBroker {
     });
     if (!server) throw new McpOAuthRefusedError("MCP server endpoint is required for OAuth");
     const context = { spaceId: input.spaceId, userId: input.userId };
-    const loaded = await this.loadMaterial(server, context);
+    let loaded = await this.loadMaterial(server, context);
+    // Fork: a stored client that cannot serve this redirect is replaced, not reused. The
+    // stored client and tokens stay in storage until the new sign-in brings its own tokens.
+    const withoutClient = withoutStaleClient(loaded.material, input.redirectUri);
+    if (withoutClient && (await this.storedGrantWorks(server, context, loaded)))
+      return { status: "already_connected" };
+    if (withoutClient) loaded = { ...loaded, material: withoutClient };
+    const writes = new StagedClientWrites(Boolean(withoutClient));
     // A stdio server has no MCP endpoint; OAuth runs against its authorization server.
     const target = server.endpoint ?? loaded.material.oauthClient?.authorization_server;
     if (!target) throw new McpOAuthRefusedError("MCP server endpoint is required for OAuth");
@@ -1381,13 +1404,19 @@ export class McpOAuthBroker {
     }
     const sessionId = `${input.client === "mobile" ? MOBILE_MCP_OAUTH_STATE_PREFIX : ""}${randomUUID()}`;
     let authorizationUrl: URL | undefined;
-    const provider = this.createProvider(server, context, loaded, {
-      redirectUri: input.redirectUri,
-      state: sessionId,
-      onAuthorization: (url) => {
-        authorizationUrl = url;
+    const provider = this.createProvider(
+      server,
+      context,
+      loaded,
+      {
+        redirectUri: input.redirectUri,
+        state: sessionId,
+        onAuthorization: (url) => {
+          authorizationUrl = url;
+        },
       },
-    });
+      writes,
+    );
     // Never destroy working tokens here: if this attempt fails (network error,
     // cancelled popup), the server keeps its valid connection. The SDK itself
     // invalidates dead tokens when a refresh is rejected with invalid_grant.
@@ -1432,6 +1461,14 @@ export class McpOAuthBroker {
         input.redirectUri !== MCP_LOOPBACK_REDIRECT_URI &&
         !loaded.material.oauthClient &&
         networkFetch.refusedRedirect();
+      if (
+        !authorizationUrl &&
+        !retryOnLoopback &&
+        writes.holding &&
+        input.redirectUri !== MCP_LOOPBACK_REDIRECT_URI &&
+        networkFetch.refusedRedirect()
+      )
+        throw new McpOAuthRefusedError(MCP_OAUTH_DESKTOP_ONLY_MESSAGE);
       if (!authorizationUrl && !retryOnLoopback)
         throw networkFetch.publicError(error, "Could not start MCP OAuth");
     } finally {
@@ -1483,6 +1520,7 @@ export class McpOAuthBroker {
       stdio: !server.endpoint,
       generation: loaded.material.oauthGeneration ?? 0,
       provider,
+      writes,
       botId: input.botId ?? null,
       createdAt: Date.now(),
       expiry,
@@ -1544,6 +1582,7 @@ export class McpOAuthBroker {
           new URL(issuer).href === new URL(session.endpoint).href,
       );
       if (!server.endpoint && !startedAtIssuer) throw new McpOAuthRefusedError(SESSION_INVALID);
+      const writes = new StagedClientWrites();
       pending = {
         serverId: server.id,
         spaceId: input.spaceId,
@@ -1558,7 +1597,9 @@ export class McpOAuthBroker {
           context,
           loaded,
           { redirectUri: session.redirectUri, state: session.id },
+          writes,
         ),
+        writes,
         botId: session.botId,
         createdAt: session.createdAt.getTime(),
         expiry: undefined,
@@ -1585,6 +1626,7 @@ export class McpOAuthBroker {
     if (current) {
       const stored = await this.loadMaterial(current, input);
       pending.provider.adoptClientBinding(stored.material.oauthClient);
+      pending.writes.holdIfReplacing(stored.material.oauth, pending.provider.clientInformation());
     }
     const networkFetch = oauthFetch(
       pending.endpoint,
@@ -1722,6 +1764,7 @@ export class McpOAuthBroker {
     context: ActorRef,
     loaded: { material: OAuthMaterial; secretId?: string },
     options: ProviderOptions = {},
+    writes?: Pick<StagedClientWrites, "wrap">,
   ): StoredMcpOAuthProvider {
     const endpoint = server.endpoint;
     // A stdio server has no endpoint; its refresh goes to the client's authorization server.
@@ -1729,12 +1772,13 @@ export class McpOAuthBroker {
     return new StoredMcpOAuthProvider(
       server.id,
       loaded.material,
-      (material, storedGrantKey) =>
+      withStagedWrites(writes, (material, storedGrantKey) =>
         this.replaceMaterial(server.id, material, context, {
           expectedEndpoint: endpoint,
           onPersisted: options.onPersisted,
           storedGrantKey,
         }),
+      ),
       {
         ...(target
           ? {
@@ -1749,6 +1793,7 @@ export class McpOAuthBroker {
                     context,
                     held,
                     options.onPersisted,
+                    options.keepRefusedGrant,
                   ),
                 ),
             }
@@ -1757,6 +1802,36 @@ export class McpOAuthBroker {
         ...options,
       },
     );
+  }
+
+  /**
+   * Fork: whether the stored grant, used with the client it was issued to, still reaches the
+   * server. Nothing but a refreshed grant is stored, and no authorization is started.
+   */
+  private async storedGrantWorks(
+    server: ServerRef,
+    context: ActorRef,
+    loaded: { material: OAuthMaterial; secretId?: string },
+  ): Promise<boolean> {
+    if (!loaded.material.oauth?.tokens) return false;
+    const material = structuredClone(loaded.material);
+    const provider = this.createProvider(
+      server,
+      context,
+      { ...loaded, material },
+      { keepRefusedGrant: true },
+      new DiscardedWrites(),
+    );
+    const endpoint = server.endpoint;
+    if (!endpoint) return storedGrantStillWorks(provider);
+    const network = oauthFetch(endpoint, this.network, material, this.allowPrivateEndpoint);
+    try {
+      return await storedGrantStillWorks(provider, () =>
+        startRemoteAuthorization(provider, new URL(endpoint), network, () => true),
+      );
+    } finally {
+      await bestEffort("close MCP OAuth grant check", network.close());
+    }
   }
 
   /**
@@ -1773,6 +1848,7 @@ export class McpOAuthBroker {
     context: ActorRef,
     held: string,
     onPersisted?: ProviderOptions["onPersisted"],
+    keepRefusedGrant = false,
   ): Promise<TokenGrant> {
     // Resolve the network before taking a connection for the lock.
     const network = oauthFetch(target, this.network, {}, this.allowPrivateEndpoint);
@@ -1810,7 +1886,7 @@ export class McpOAuthBroker {
               } catch (error) {
                 // Under the lock `current` is the stored token, so a rejection
                 // means the grant is revoked, not rotated by another process.
-                if (!(error instanceof InvalidGrantError)) throw error;
+                if (keepRefusedGrant || !(error instanceof InvalidGrantError)) throw error;
                 grant = {};
               }
               const spent = grantKey(oauth.tokens);
