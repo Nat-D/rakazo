@@ -4161,8 +4161,11 @@ describe("MCP sign-in on a loopback redirect", () => {
   const WEB_CALLBACK = "https://app.example.test/mcp/oauth/callback";
 
   /** An authorization server that registers loopback redirects only, as RFC 8252 clients use. */
-  function loopbackOnlyServer() {
+  function loopbackOnlyServer(
+    options: { stored?: OAuthMaterial; acceptsWebRedirect?: boolean; tokenStatus?: number } = {},
+  ) {
     const registrations: string[] = [];
+    const tokenRequests: URLSearchParams[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -4198,6 +4201,11 @@ describe("MCP sign-in on a loopback redirect", () => {
           const body = (await request.json()) as { redirect_uris: string[] };
           const redirect = body.redirect_uris[0] ?? "";
           registrations.push(redirect);
+          if (options.acceptsWebRedirect)
+            return Response.json(
+              { client_id: `new-client-${registrations.length}`, redirect_uris: [redirect] },
+              { status: 201 },
+            );
           if (new URL(redirect).hostname !== "127.0.0.1")
             return Response.json(
               { error: "invalid_redirect_uri", error_description: "Redirect is not allowed" },
@@ -4208,11 +4216,30 @@ describe("MCP sign-in on a loopback redirect", () => {
             { status: 201 },
           );
         }
+        if (url === "https://auth.example.test/token" && request.method === "POST") {
+          tokenRequests.push(new URLSearchParams(await request.text()));
+          if (options.tokenStatus && options.tokenStatus !== 200)
+            return Response.json({ error: "invalid_grant" }, { status: options.tokenStatus });
+          return Response.json({
+            access_token: "new-access",
+            refresh_token: "new-refresh",
+            token_type: "Bearer",
+            expires_in: 3600,
+          });
+        }
         throw new Error(`Unexpected request: ${request.method} ${url}`);
       }),
     );
-    const serverRow = { id: "server-1", endpoint: "https://mcp.example.test/mcp", secretId: null };
-    const secretRow = null;
+    const serverRow = {
+      id: "server-1",
+      endpoint: "https://mcp.example.test/mcp",
+      secretId: options.stored ? "secret-0" : null,
+    };
+    const secretRow = options.stored ? { id: "secret-0", ciphertext: "encrypted-0" } : null;
+    const contents = new Map<string, string>([
+      ["encrypted-0", JSON.stringify(options.stored ?? {})],
+    ]);
+    const puts: { value: string; ephemeral: boolean }[] = [];
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(1),
       $queryRaw: vi.fn().mockResolvedValue([]),
@@ -4244,9 +4271,11 @@ describe("MCP sign-in on a loopback redirect", () => {
     const broker = new McpOAuthBroker(
       prisma as never,
       {
-        load: vi.fn(() => JSON.stringify({})),
-        put: vi.fn(async () => {
+        load: vi.fn((ciphertext: string) => contents.get(ciphertext) ?? "{}"),
+        put: vi.fn(async (value: string, _context: unknown, put?: { ephemeral?: boolean }) => {
           stored += 1;
+          contents.set(`encrypted-${stored}`, value);
+          puts.push({ value, ephemeral: put?.ephemeral === true });
           return { id: `secret-${stored}`, ciphertext: `encrypted-${stored}` };
         }),
       } as never,
@@ -4260,7 +4289,23 @@ describe("MCP sign-in on a loopback redirect", () => {
         redirectUri: WEB_CALLBACK,
         capturesLoopback,
       });
-    return { begin, registrations, sessions };
+    const sessionMaterial = () => {
+      const created = sessions.create.mock.calls.at(-1)?.[0].data;
+      return { id: created.id as string, ciphertext: created.oauthCiphertext as string };
+    };
+    return {
+      begin,
+      broker,
+      registrations,
+      sessions,
+      tokenRequests,
+      sessionMaterial,
+      /** What this sign-in wrote to the server's stored credential, as parsed material. */
+      storedWrites: () =>
+        puts.filter((put) => !put.ephemeral).map((put) => JSON.parse(put.value) as OAuthMaterial),
+      sessionWrites: () =>
+        puts.filter((put) => put.ephemeral).map((put) => JSON.parse(put.value) as OAuthMaterial),
+    };
   }
 
   it("registers again on a loopback redirect when the server refuses the web callback", async () => {
@@ -4351,5 +4396,207 @@ describe("MCP sign-in on a loopback redirect", () => {
     });
     await expect(server.begin(true)).rejects.toBeInstanceOf(McpOAuthRefusedError);
     expect(server.registrations).toEqual(["refused", "refused"]);
+  });
+
+  describe("with a client stored by an earlier sign-in", () => {
+    const OLD_WEB_CALLBACK = "https://old.example.test/mcp/oauth/callback";
+    const oldTokens = {
+      access_token: "old-access",
+      refresh_token: "old-refresh",
+      token_type: "Bearer",
+      expires_in: 60,
+    };
+    /** Tokens are left out where the stored client is used for the attempt, so no refresh runs. */
+    const stored = (
+      client: Record<string, unknown>,
+      extra: Partial<OAuthMaterial> = {},
+      withTokens = true,
+    ) =>
+      ({
+        oauth: {
+          clientInformation: client,
+          ...(withTokens ? { tokens: oldTokens, obtainedAt: Date.now() - 3_600_000 } : {}),
+        },
+        ...extra,
+      }) as OAuthMaterial;
+    const loopbackClient = {
+      client_id: "old-loopback",
+      redirect_uris: [MCP_LOOPBACK_REDIRECT_URI],
+    };
+
+    it("reaches the authorize page on the loopback redirect with the stored loopback client", async () => {
+      const server = loopbackOnlyServer({ stored: stored(loopbackClient, {}, false) });
+      const started = await server.begin(true);
+
+      if (started.status !== "authorization_required") throw new Error("OAuth was not requested");
+      const url = new URL(started.authorizationUrl);
+      expect(url.searchParams.get("client_id")).toBe("old-loopback");
+      expect(url.searchParams.get("redirect_uri")).toBe(MCP_LOOPBACK_REDIRECT_URI);
+      expect(server.registrations).toEqual([WEB_CALLBACK]);
+      for (const write of server.storedWrites())
+        expect(write.oauth?.clientInformation).toEqual(loopbackClient);
+    });
+
+    it("tells a browser to use the desktop app and leaves the stored material alone", async () => {
+      const server = loopbackOnlyServer({ stored: stored(loopbackClient) });
+      const error = await server.begin(false).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(McpOAuthRefusedError);
+      expect((error as Error).message).toContain("Rakazo desktop app");
+      expect((error as Error).message).not.toContain("?");
+      expect(server.sessions.create).not.toHaveBeenCalled();
+      expect(server.storedWrites()).toEqual([]);
+      expect(server.tokenRequests).toEqual([]);
+    });
+
+    it("registers again when the stored client was made for another web origin", async () => {
+      const server = loopbackOnlyServer({
+        stored: stored({ client_id: "old-web", redirect_uris: [OLD_WEB_CALLBACK] }),
+        acceptsWebRedirect: true,
+      });
+      const started = await server.begin(false);
+
+      if (started.status !== "authorization_required") throw new Error("OAuth was not requested");
+      const url = new URL(started.authorizationUrl);
+      expect(server.registrations).toEqual([WEB_CALLBACK]);
+      expect(url.searchParams.get("client_id")).toBe("new-client-1");
+      expect(url.searchParams.get("redirect_uri")).toBe(WEB_CALLBACK);
+      expect(server.storedWrites()).toEqual([]);
+    });
+
+    it("reuses a client whose redirects cover this one, ignoring a loopback port", async () => {
+      for (const redirect of [WEB_CALLBACK, "http://127.0.0.1:9999/callback"]) {
+        const server = loopbackOnlyServer({
+          stored: stored({ client_id: "kept", redirect_uris: [redirect] }, {}, false),
+        });
+        const started = await server.broker.begin({
+          serverId: "server-1",
+          spaceId: "workspace-1",
+          userId: "user-1",
+          redirectUri: redirect === WEB_CALLBACK ? WEB_CALLBACK : MCP_LOOPBACK_REDIRECT_URI,
+        });
+        if (started.status !== "authorization_required") throw new Error("OAuth was not requested");
+        expect(new URL(started.authorizationUrl).searchParams.get("client_id")).toBe("kept");
+        expect(server.registrations).toEqual([]);
+      }
+    });
+
+    it("keeps the old client and tokens when the new sign-in fails or is abandoned", async () => {
+      const server = loopbackOnlyServer({
+        stored: stored(
+          { client_id: "old-web", redirect_uris: [OLD_WEB_CALLBACK] },
+          {
+            oauth: {
+              clientInformation: { client_id: "old-web", redirect_uris: [OLD_WEB_CALLBACK] },
+              tokens: oldTokens,
+              obtainedAt: Date.now() - 3_600_000,
+              discoveryState: {
+                authorizationServerUrl: "https://auth.example.test",
+                authorizationServerMetadata: {
+                  issuer: "https://auth.example.test",
+                  authorization_endpoint: "https://auth.example.test/authorize",
+                  token_endpoint: "https://auth.example.test/token",
+                  registration_endpoint: "https://auth.example.test/register",
+                  response_types_supported: ["code"],
+                },
+              },
+            },
+          },
+        ),
+        acceptsWebRedirect: true,
+        tokenStatus: 400,
+      });
+      const started = await server.begin(false);
+      if (started.status !== "authorization_required") throw new Error("OAuth was not requested");
+      // The new client travels in the session, without the old tokens.
+      const [session] = server.sessionWrites();
+      expect(session?.oauth?.clientInformation).toMatchObject({ client_id: "new-client-1" });
+      expect(session?.oauth?.tokens).toBeUndefined();
+
+      // The exchange is refused: nothing about the stored connection changes.
+      server.sessions.findFirst.mockResolvedValue({
+        id: started.sessionId,
+        serverId: "server-1",
+        spaceId: "workspace-1",
+        userId: "user-1",
+        endpoint: "https://mcp.example.test/mcp",
+        redirectUri: WEB_CALLBACK,
+        oauthCiphertext: server.sessionMaterial().ciphertext,
+        botId: null,
+        createdAt: new Date(),
+      });
+      (server.broker as unknown as { pending: Map<string, unknown> }).pending.clear();
+      await expect(
+        server.broker.complete({
+          sessionId: started.sessionId,
+          state: started.sessionId,
+          code: "code",
+          spaceId: "workspace-1",
+          userId: "user-1",
+        }),
+      ).rejects.toThrow();
+      expect(server.storedWrites()).toEqual([]);
+
+      // Refresh still uses the old client with the old refresh token.
+      const provider = await server.broker.providerFor(
+        { id: "server-1", endpoint: "https://mcp.example.test/mcp", secretId: "secret-0" } as never,
+        { spaceId: "workspace-1", userId: "user-1" },
+      );
+      await provider?.tokens().catch(() => undefined);
+      const refresh = server.tokenRequests.find(
+        (request) => request.get("grant_type") === "refresh_token",
+      );
+      expect(refresh?.get("refresh_token")).toBe("old-refresh");
+      expect(refresh?.get("client_id")).toBe("old-web");
+    });
+
+    it("stores the new client together with its tokens when the sign-in completes elsewhere", async () => {
+      const server = loopbackOnlyServer({
+        stored: stored({ client_id: "old-web", redirect_uris: [OLD_WEB_CALLBACK] }),
+        acceptsWebRedirect: true,
+      });
+      const started = await server.begin(false);
+      if (started.status !== "authorization_required") throw new Error("OAuth was not requested");
+      server.sessions.findFirst.mockResolvedValue({
+        id: started.sessionId,
+        serverId: "server-1",
+        spaceId: "workspace-1",
+        userId: "user-1",
+        endpoint: "https://mcp.example.test/mcp",
+        redirectUri: WEB_CALLBACK,
+        oauthCiphertext: server.sessionMaterial().ciphertext,
+        botId: null,
+        createdAt: new Date(),
+      });
+      (server.broker as unknown as { pending: Map<string, unknown> }).pending.clear();
+      await server.broker.complete({
+        sessionId: started.sessionId,
+        state: started.sessionId,
+        code: "code",
+        spaceId: "workspace-1",
+        userId: "user-1",
+      });
+
+      const writes = server.storedWrites();
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.oauth?.clientInformation).toMatchObject({ client_id: "new-client-1" });
+      expect(writes[0]?.oauth?.tokens?.access_token).toBe("new-access");
+      expect(server.tokenRequests[0]?.get("client_id")).toBe("new-client-1");
+    });
+
+    it("leaves a pre-registered client as it is", async () => {
+      const server = loopbackOnlyServer({
+        stored: stored(
+          { client_id: "stale-dynamic", redirect_uris: [OLD_WEB_CALLBACK] },
+          { oauthClient: { client_id: "preset" } },
+          false,
+        ),
+      });
+      const started = await server.begin(false);
+
+      if (started.status !== "authorization_required") throw new Error("OAuth was not requested");
+      expect(new URL(started.authorizationUrl).searchParams.get("client_id")).toBe("preset");
+      expect(server.registrations).toEqual([]);
+    });
   });
 });
