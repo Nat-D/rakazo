@@ -1,5 +1,6 @@
 import type { OAuthClientInformationMixed } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { isLocalhostOrLoopbackIp } from "@rakazo/contracts";
+import type { StoredMcpOAuthProvider } from "../../mcp/mcp-oauth.js";
 
 /**
  * A dynamically registered client is bound to the redirect URIs it registered with. When a
@@ -75,6 +76,34 @@ export class StagedClientWrites {
       return persist(material, storedGrantKey);
     };
   }
+}
+
+/** Drops every storage write: a check of the stored grant must leave it as it is. */
+export class DiscardedWrites {
+  wrap<Material, Result>(_persist: Persist<Material, Result>): Persist<Material, Result> {
+    return async () => undefined;
+  }
+}
+
+/**
+ * Whether the stored grant still authorizes the server, so a stale client needs no new
+ * sign-in whatever redirect this attempt uses. `connect` reaches the MCP endpoint with the
+ * stored grant; without one (a stdio server) the grant must hold an unexpired token. The
+ * provider refreshes through the locked refresh, which stores a rotated grant itself.
+ */
+export async function storedGrantStillWorks(
+  provider: Pick<StoredMcpOAuthProvider, "tokens" | "accessTokenExpiresAt">,
+  connect?: () => Promise<void>,
+): Promise<boolean> {
+  try {
+    if (connect) await connect();
+    else await provider.tokens();
+  } catch {
+    return false;
+  }
+  if (!(await provider.tokens())) return false;
+  const expiresAt = provider.accessTokenExpiresAt();
+  return connect !== undefined || expiresAt === undefined || Date.now() < expiresAt;
 }
 
 /**

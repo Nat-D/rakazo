@@ -4,6 +4,7 @@ import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
 import { getLogger } from "@rakazo/logging";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MCP_OAUTH_DESKTOP_ONLY_MESSAGE } from "../fork/mcp/fork-mcp-oauth-redirect.js";
 import type { OAuthMaterial } from "./mcp-oauth.js";
 import {
   launchArgSecrets,
@@ -4162,7 +4163,13 @@ describe("MCP sign-in on a loopback redirect", () => {
 
   /** An authorization server that registers loopback redirects only, as RFC 8252 clients use. */
   function loopbackOnlyServer(
-    options: { stored?: OAuthMaterial; acceptsWebRedirect?: boolean; tokenStatus?: number } = {},
+    options: {
+      stored?: OAuthMaterial;
+      acceptsWebRedirect?: boolean;
+      tokenStatus?: number;
+      /** Access tokens the MCP endpoint accepts; it refuses every other request. */
+      acceptedTokens?: string[];
+    } = {},
   ) {
     const registrations: string[] = [];
     const tokenRequests: URLSearchParams[] = [];
@@ -4171,6 +4178,24 @@ describe("MCP sign-in on a loopback redirect", () => {
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const url = logicalHref(input, init);
+        const bearer = request.headers.get("authorization")?.replace(/^Bearer /, "");
+        if (
+          url === "https://mcp.example.test/mcp" &&
+          options.acceptedTokens?.includes(bearer ?? "")
+        ) {
+          if (request.method !== "POST") return new Response(null, { status: 405 });
+          const message = (await request.json()) as { id?: number; method: string };
+          if (message.id === undefined) return new Response(null, { status: 202 });
+          return Response.json({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              serverInfo: { name: "test", version: "1" },
+            },
+          });
+        }
         if (url === "https://mcp.example.test/mcp" && request.method === "POST") {
           return new Response(null, {
             status: 401,
@@ -4582,6 +4607,124 @@ describe("MCP sign-in on a loopback redirect", () => {
       expect(writes[0]?.oauth?.clientInformation).toMatchObject({ client_id: "new-client-1" });
       expect(writes[0]?.oauth?.tokens?.access_token).toBe("new-access");
       expect(server.tokenRequests[0]?.get("client_id")).toBe("new-client-1");
+    });
+
+    describe("when the stored tokens may still work", () => {
+      const discoveryState = {
+        authorizationServerUrl: "https://auth.example.test",
+        authorizationServerMetadata: {
+          issuer: "https://auth.example.test",
+          authorization_endpoint: "https://auth.example.test/authorize",
+          token_endpoint: "https://auth.example.test/token",
+          registration_endpoint: "https://auth.example.test/register",
+          response_types_supported: ["code"],
+        },
+      };
+      const liveTokens = { ...oldTokens, expires_in: 3600 };
+      const withGrant = (client: Record<string, unknown>, tokens: typeof oldTokens) =>
+        ({
+          oauth: {
+            clientInformation: client,
+            tokens,
+            obtainedAt: Date.now() - (tokens === oldTokens ? 3_600_000 : 0),
+            discoveryState,
+          },
+        }) as OAuthMaterial;
+
+      it("reports a browser sign-in as connected while the desktop app's tokens work", async () => {
+        const server = loopbackOnlyServer({
+          stored: withGrant(loopbackClient, liveTokens),
+          acceptedTokens: ["old-access"],
+        });
+
+        await expect(server.begin(false)).resolves.toEqual({ status: "already_connected" });
+        expect(server.registrations).toEqual([]);
+        expect(server.sessions.create).not.toHaveBeenCalled();
+        expect(server.storedWrites()).toEqual([]);
+      });
+
+      it("counts a refresh with the stored client as working and stores the rotated grant", async () => {
+        const server = loopbackOnlyServer({
+          stored: withGrant(loopbackClient, oldTokens),
+          acceptedTokens: ["new-access"],
+        });
+
+        await expect(server.begin(false)).resolves.toEqual({ status: "already_connected" });
+        expect(server.tokenRequests.map((request) => request.get("client_id"))).toEqual([
+          "old-loopback",
+        ]);
+        const writes = server.storedWrites();
+        expect(writes.at(-1)?.oauth?.tokens?.refresh_token).toBe("new-refresh");
+        expect(writes.at(-1)?.oauth?.clientInformation).toEqual(loopbackClient);
+        expect(server.registrations).toEqual([]);
+      });
+
+      it("lets a mobile connect for a bot go ahead without a new sign-in", async () => {
+        const server = loopbackOnlyServer({
+          stored: withGrant(loopbackClient, liveTokens),
+          acceptedTokens: ["old-access"],
+        });
+        // The connect route assigns the bot whenever no authorization is required.
+        await expect(
+          server.broker.begin({
+            serverId: "server-1",
+            spaceId: "workspace-1",
+            userId: "user-1",
+            redirectUri: WEB_CALLBACK,
+            client: "mobile",
+            botId: "bot-1",
+          }),
+        ).resolves.toEqual({ status: "already_connected" });
+        expect(server.sessions.create).not.toHaveBeenCalled();
+      });
+
+      it("reports a changed web origin as connected while its tokens work", async () => {
+        const server = loopbackOnlyServer({
+          stored: withGrant(
+            { client_id: "old-web", redirect_uris: [OLD_WEB_CALLBACK] },
+            liveTokens,
+          ),
+          acceptsWebRedirect: true,
+          acceptedTokens: ["old-access"],
+        });
+
+        await expect(server.begin(false)).resolves.toEqual({ status: "already_connected" });
+        expect(server.registrations).toEqual([]);
+        expect(server.storedWrites()).toEqual([]);
+      });
+
+      it("sends a browser to the desktop app when the refresh is refused, keeping the grant", async () => {
+        const server = loopbackOnlyServer({
+          stored: withGrant(loopbackClient, oldTokens),
+          tokenStatus: 400,
+        });
+        const error = await server.begin(false).catch((caught: unknown) => caught);
+
+        expect((error as Error).message).toBe(MCP_OAUTH_DESKTOP_ONLY_MESSAGE);
+        expect(server.tokenRequests.map((request) => request.get("refresh_token"))).toContain(
+          "old-refresh",
+        );
+        expect(server.storedWrites()).toEqual([]);
+        expect(server.sessions.create).not.toHaveBeenCalled();
+      });
+
+      it("registers a client for a changed web origin when the refresh is refused", async () => {
+        const server = loopbackOnlyServer({
+          stored: withGrant({ client_id: "old-web", redirect_uris: [OLD_WEB_CALLBACK] }, oldTokens),
+          acceptsWebRedirect: true,
+          tokenStatus: 400,
+        });
+        const started = await server.begin(false);
+
+        if (started.status !== "authorization_required") throw new Error("OAuth was not requested");
+        const url = new URL(started.authorizationUrl);
+        expect(url.searchParams.get("client_id")).toBe("new-client-1");
+        expect(url.searchParams.get("redirect_uri")).toBe(WEB_CALLBACK);
+        expect(server.tokenRequests.map((request) => request.get("client_id"))).toContain(
+          "old-web",
+        );
+        expect(server.storedWrites()).toEqual([]);
+      });
     });
 
     it("leaves a pre-registered client as it is", async () => {
