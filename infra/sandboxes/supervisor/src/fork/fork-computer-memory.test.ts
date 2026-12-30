@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { containerCreateOptions } from "../computer-spec.js";
 import { FORK_COMPUTER_MEMORY_DEFAULT_ENV } from "./fork-computer-memory.js";
@@ -47,10 +50,29 @@ describe("fork: self-host computer memory default", () => {
     }
   });
 
-  it("gives a new computer 4 GiB with swap off under the self-host drop-in", () => {
+  it("gives a new computer 4 GiB with swap off when the unit loads a blank .env value", () => {
     Object.assign(process.env, selfHostDropInEnv());
-    // As on the self-host: .env has the key present but blank.
+    // EnvironmentFile=.env: systemd puts the present-but-blank key in the process environment,
+    // overriding any Environment= of the same name.
     process.env.RAKAZO_COMPUTER_MEMORY = "";
+    const { HostConfig } = containerCreateOptions(createInput);
+    expect(HostConfig.Memory).toBe(4294967296);
+    expect(HostConfig.MemorySwap).toBe(4294967296);
+  });
+
+  it("gives a new computer 4 GiB with swap off when the supervisor reads a blank .env value", () => {
+    Object.assign(process.env, selfHostDropInEnv());
+    const dir = mkdtempSync(path.join(tmpdir(), "fork-computer-memory-"));
+    const cwd = process.cwd();
+    try {
+      writeFileSync(path.join(dir, ".env"), "RAKAZO_COMPUTER_MEMORY=\n");
+      process.chdir(dir);
+      loadRootEnv({ allowInTests: true });
+    } finally {
+      process.chdir(cwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(process.env.RAKAZO_COMPUTER_MEMORY).toBe("");
     const { HostConfig } = containerCreateOptions(createInput);
     expect(HostConfig.Memory).toBe(4294967296);
     expect(HostConfig.MemorySwap).toBe(4294967296);
