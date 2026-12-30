@@ -276,6 +276,90 @@ killed by systemd: add `--wait-timeout 240` to that `ExecStartPre` line (Compose
 `unit_hash` changes: redo P2 (`--probe`) and update `unit_hash` in `~/.config/rakazo-update.conf`
 afterwards, or the next update refuses with exit 2.
 
+## Computer memory
+
+Each bot computer (the Team Computer too) gets a memory ceiling, with swap off: the supervisor
+sets `Memory` and `MemorySwap` to the same value. Upstream's default is 2 GiB
+(`RAKAZO_COMPUTER_MEMORY`, `infra/sandboxes/supervisor/src/computer-spec.ts`). On this host that
+was too little: on 30 Dec 2026 the Team Computer kept evicting its file cache and re-reading it
+from the slow disk, which stalled everything on it. The running container was raised by hand with
+`docker update --memory 4g --memory-swap 4g`. That lasts only until the container is recreated (a
+new computer image, a changed mount, DNS, GPU or locale setting, or removing it).
+
+The drop-in `systemd/rakazo.service.d/20-computer-memory.conf` sets
+`FORK_COMPUTER_MEMORY_DEFAULT=4g`. This fork-only variable replaces only the 2g default. Unset or
+blank, the default stays 2g.
+
+How the value reaches the supervisor under `rakazo.service`:
+
+1. systemd builds the environment from the user manager's environment, then `Environment=` (unit
+   and drop-ins), then any `EnvironmentFile=`. A file value overrides `Environment=`.
+2. `pnpm dev` runs `dev.mjs`, which passes its whole environment to turbo
+   (`--env-mode=loose`) and from there to the supervisor.
+3. The supervisor's `loadRootEnv()` reads `.env` without overriding anything: a `.env` key fills
+   in only a variable the process does not have yet. A key that is present but blank fills it in
+   as blank.
+4. `computerResourceLimits()` treats blank as unset. The result, first match wins:
+   a non-blank `RAKAZO_COMPUTER_MEMORY` from any of those places, then a non-blank
+   `FORK_COMPUTER_MEMORY_DEFAULT`, then `2g`.
+
+So the VM's `.env`, where `RAKAZO_COMPUTER_MEMORY=` is present but blank, gets 4g from the
+drop-in. A non-blank value there (for example `RAKAZO_COMPUTER_MEMORY=3g`) still wins, whether
+the unit loads `.env` with `EnvironmentFile=` or the supervisor reads it itself. A drop-in setting
+`RAKAZO_COMPUTER_MEMORY=4g` directly would not work that way. It would override an explicit
+`.env` value, and if the unit loads `.env` with `EnvironmentFile=`, `.env`'s blank value would
+override the drop-in. That is why the drop-in uses its own variable. A malformed value stops the
+supervisor at startup with an error naming `FORK_COMPUTER_MEMORY_DEFAULT`. Keep the drop-in at 4g
+or less: the VM runs the rest of Rakazo too.
+
+**Only new containers get it.** The supervisor reuses an existing computer when its image,
+network, user, DNS, mounts, GPU, locale, proxy auto-config, control port and home volume match.
+It does not compare memory, so the new setting never recreates a computer by itself. A computer
+created before the restart keeps the limit it has (today, 4g from the `docker update`). The next
+computer created after the restart gets 4g.
+
+**Install.** This changes the live unit, so Nat does it, as `ubuntu` on the VM, from a checkout
+that has this file. It changes no `Exec*`/`EnvironmentFile=` line, so `unit_hash` and P2 stay
+valid:
+
+```sh
+mkdir -p ~/.config/systemd/user/rakazo.service.d
+install -m 0644 ~/rakazo/scripts/self-host/systemd/rakazo.service.d/20-computer-memory.conf \
+  ~/.config/systemd/user/rakazo.service.d/
+systemctl --user daemon-reload
+systemctl --user cat rakazo.service | grep '^Environment=FORK_COMPUTER_MEMORY_DEFAULT='
+```
+
+`daemon-reload` does not restart the unit. The supervisor reads the value when it starts, so it
+applies from the next start of `rakazo.service`, for example the next `update-vm.sh` run (that run
+must also bring in the supervisor code that reads it). Do not restart the service just for this:
+the running Team Computer already has 4g, and a restart cuts off running bot turns. Do not edit
+`.env`.
+
+**Check**, after that start and without printing other variables:
+
+```sh
+cg=/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value rakazo.service)
+for p in $(cat "$cg"/cgroup.procs "$cg"/*/cgroup.procs 2>/dev/null); do
+  tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx 'FORK_COMPUTER_MEMORY_DEFAULT=4g' && echo "pid $p has it"
+done | wc -l   # more than 0: the unit's processes, the supervisor among them, have the value
+```
+
+When a computer is next created, `docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' <container>`
+shows `4294967296 4294967296`.
+
+**Roll back:**
+
+```sh
+rm ~/.config/systemd/user/rakazo.service.d/20-computer-memory.conf
+systemctl --user daemon-reload
+```
+
+From the next start, new computers get 2g again (or `RAKAZO_COMPUTER_MEMORY` when it is set).
+Existing computers keep their limit until they are recreated. To lower a running one right away,
+use `docker update --memory 2g --memory-swap 2g <container>`. If it already uses more than that,
+it may fail or its processes may be killed by the kernel, so ask Nat first.
+
 ## Rakazo is down
 
 Read the `RAKAZO IS DOWN:` line; `~/.local/state/rakazo-update/down-since` records when.

@@ -967,6 +967,28 @@ describe("T1: preflight refusals", { concurrency: 4 }, () => {
       const r = await w.update();
       assert.equal(r.code, 0, r.all);
     }));
+
+  test("the computer-memory drop-in keeps unit_hash", () =>
+    withWorld({}, async (w) => {
+      const before = await w.update(["--probe"]);
+      assert.equal(before.code, 0, before.all);
+      const dropIn = readFileSync(
+        new URL("./systemd/rakazo.service.d/20-computer-memory.conf", import.meta.url),
+        "utf8",
+      );
+      assert.match(dropIn, /^Environment=FORK_COMPUTER_MEMORY_DEFAULT=4g$/m);
+      const unitFile = path.join(w.shim, "unit.txt");
+      writeFileSync(
+        unitFile,
+        `${readFileSync(unitFile, "utf8")}\n# ~/.config/systemd/user/rakazo.service.d/20-computer-memory.conf\n${dropIn}`,
+      );
+      const after = await w.update(["--probe"]);
+      assert.equal(after.code, 0, after.all);
+      assert.equal(
+        after.stdout.match(/^unit_hash=(\S+)$/m)[1],
+        before.stdout.match(/^unit_hash=(\S+)$/m)[1],
+      );
+    }));
 });
 
 /** Polls a condition, for the lock holder to start. */
