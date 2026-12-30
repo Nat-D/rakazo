@@ -11,6 +11,8 @@ import type { ComputerGpu } from "./computer-gpu.js";
 import { BROWSER_GPU_ENV, computerGpuHostConfig } from "./computer-gpu.js";
 import type { ComputerLocale } from "./computer-locale.js";
 import { computerLocaleEnv } from "./computer-locale.js";
+// fork: the self-host's computer memory default (scripts/self-host/README.md, "Computer memory").
+import { forkComputerMemoryDefault } from "./fork/fork-computer-memory.js";
 
 /**
  * The computer image. RAKAZO_COMPUTER_IMAGE_TAG is appended the way Compose does, so a
@@ -176,7 +178,8 @@ function envOrDefault(name: string, fallback: string): string {
 export function computerResourceLimits() {
   const memoryBytes = parseMemoryBytes(
     "RAKAZO_COMPUTER_MEMORY",
-    envOrDefault("RAKAZO_COMPUTER_MEMORY", DEFAULT_COMPUTER_MEMORY),
+    // fork: FORK_COMPUTER_MEMORY_DEFAULT replaces the default only; unset keeps upstream's.
+    envOrDefault("RAKAZO_COMPUTER_MEMORY", forkComputerMemoryDefault(DEFAULT_COMPUTER_MEMORY)),
   );
   const nanoCpus = parseNanoCpus(
     "RAKAZO_COMPUTER_CPUS",
